@@ -215,6 +215,17 @@ textarea { resize: vertical; }
   border: 1px solid var(--border); background: var(--rank-bg);
   color: var(--rank-ink); font-weight: 700; font-size: 15px;
 }
+.admin-icon-btn {
+  width: 44px; height: 44px; border-radius: 50%; flex: none; margin-left: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); background: #fff; color: var(--ink-soft);
+}
+.admin-icon-btn:hover {
+  border-color: var(--accent); color: var(--cta); text-decoration: none;
+}
+.admin-icon-btn:focus-visible {
+  outline: 3px solid #fdeee7; outline-offset: 2px; border-color: var(--accent);
+}
 
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
 .content {

@@ -21,6 +21,7 @@ const paths = {
   eye: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   x: 'M6 6l12 12M18 6L6 18',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6zM12 15v3',
 };
 
 export function Icon({ name, size = 18, className = '' }) {
