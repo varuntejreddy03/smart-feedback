@@ -15,9 +15,8 @@ tracks actions from **Open → In Progress → Resolved**, with a public
 This is a mini project built to **PRD v3**: one Cloudflare project, no
 separate server, no Python, no Render.
 
-**Expected live URL after deploy:** `https://smart-feedback.pages.dev`
-(placeholder — the real URL is whatever Cloudflare Pages assigns to the
-`smart-feedback` project; see [DEPLOY.md](DEPLOY.md)).
+**Live:** https://smart-feedback.pages.dev
+(GitHub `main` auto-deploys to Cloudflare Pages; see [DEPLOY.md](DEPLOY.md)).
 
 ---
 
@@ -34,16 +33,18 @@ separate server, no Python, no Render.
   (Positive / Neutral / Negative + score), keywords, topic
   (Lab / Canteen / Faculty / Hostel / Wi-Fi / Library …), priority
   (High / Medium / Low) and spam flag. Spam is excluded from averages.
-- **Dashboard (UI v4, friend method)** — ranked issues first, sentiment
-  stacked bar, latest comments, and an auto-generated summary
-  (e.g. *"Mostly positive about teaching; main complaint: lab systems
-  slow (47 mentions)."*).
-- **Feedback explorer** — search/filter by category, date, sentiment and
-  keyword; every comment carries its AI badges.
-- **Issue board** — Open / In Progress / Resolved with an owner; resolved
-  items appear on the **Actions Taken** page.
-- **Reports** — CSV export and print/PDF view of filtered feedback with a
-  sentiment summary.
+- **Dashboard (A — Culture Amp/Lattice summary)** — overall rating,
+  theme favourability bars, heatmap by form, what-to-fix-first quotes
+  and a strength, all computed from loaded responses.
+- **Inbox (D — triage)** — Responses and Issues as a three-pane inbox:
+  needs-attention list, detail with same-issue comments, and an AI
+  analysis panel (sentiment score, topic, priority, keywords, why).
+  Assign owner, mark in progress, copy a reply draft.
+- **Reports (E — college/HOD report)** — navy report banner, per-form
+  table (responses, avg rating, positive/negative %, open issues,
+  status), tagged comments, action list, CSV export and print/PDF.
+  Empty live data shows an honest empty state with a labelled
+  sample-data preview.
 - **Anonymous mode** — anonymous responses store no user id, so anonymity
   cannot be reversed later.
 - **Spam protection** — gibberish/repeat detection, abusive-word list and
@@ -251,6 +252,3 @@ Telugu/Hindi feedback with translation before analysis · voice feedback
 (speech-to-text → sentiment) · negative-spike alerts (email/WhatsApp) ·
 department/semester comparison · swapping the lexicon analyser for an
 ML/LLM model behind the same interface · mobile app + push notifications.
-
-
-Live deployment: https://smart-feedback.pages.dev (Cloudflare Pages connected to this repository; D1 database `smart-feedback`, binding `DB`).

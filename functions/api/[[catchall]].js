@@ -314,15 +314,25 @@ export async function onRequest(context) {
     if (issueMatch && method === "PATCH") {
       const user = await requireRole(env, request, ["admin", "faculty"]);
       if (!user) return err("Login required", 401);
-      const { status } = await readBody(request);
-      if (!["Open", "In Progress", "Resolved", "Closed"].includes(status)) {
-        return err("Invalid status");
-      }
+      const body = await readBody(request);
+      const statusMap = {
+        open: "Open", in_progress: "In Progress",
+        resolved: "Resolved", closed: "Closed",
+        Open: "Open", "In Progress": "In Progress",
+        Resolved: "Resolved", Closed: "Closed",
+      };
+      const status = body.status ? statusMap[body.status] : null;
+      if (body.status && !status) return err("Invalid status");
+      const owner = body.owner ? String(body.owner).slice(0, 80) : null;
+      if (!status && !owner) return err("Nothing to update");
       const updated = await db.prepare(`
-        UPDATE issues SET status = ?, updated_at = datetime('now')
+        UPDATE issues SET
+          status = COALESCE(?, status),
+          owner = COALESCE(?, owner),
+          updated_at = datetime('now')
          WHERE id = ? RETURNING id, title, topic, priority, status, owner,
                count, created_at AS createdAt`
-      ).bind(status, Number(issueMatch[1])).first();
+      ).bind(status, owner, Number(issueMatch[1])).first();
       if (!updated) return err("Issue not found", 404);
       return json({ ok: true, issue: updated });
     }

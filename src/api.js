@@ -17,7 +17,8 @@ async function request(path, options = {}, timeoutMs = 4500) {
       throw err;
     }
     const type = res.headers.get('content-type') || '';
-    return type.includes('application/json') ? res.json() : res.text();
+    if (!type.includes('application/json')) throw new Error('API offline (non-JSON response)');
+    return res.json();
   } finally {
     clearTimeout(timer);
   }
@@ -47,10 +48,10 @@ export const api = {
     return request(`/api/responses${qs ? `?${qs}` : ''}`);
   },
   issues: () => request('/api/issues'),
-  updateIssue: (id, status) =>
+  updateIssue: (id, patch) =>
     request(`/api/issues/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(typeof patch === 'string' ? { status: patch } : patch),
     }),
   exportCsv: async () => {
     const controller = new AbortController();

@@ -8,7 +8,7 @@ import {
   QrPlaceholder, EmptyState, formatDate, formatDateTime, copyText,
 } from './components.jsx';
 
-/* FeedSmart UI v4 — friend method (WayBond):
+/* FeedSmart UI v5 — A+D+E competitor combo on v4 friend tokens:
    paper #FFFCF8, ink #1A1A1A, muted #6B635D, CTA #C44321, accent #F15628,
    warm borders, Inter, pill controls, 18px cards, grouped lists with
    hairline dividers, one job + one primary CTA per screen, plain copy,
@@ -44,7 +44,7 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     api.me()
-      .then((data) => { if (alive) setUser(data.user || data); })
+      .then((data) => { const u = data && (data.user || data); if (alive && u && typeof u === 'object' && u.email) setUser(u); })
       .catch(() => { /* not signed in / API offline: show login */ })
       .finally(() => { if (alive) setAuthChecked(true); });
     return () => { alive = false; };
@@ -105,7 +105,8 @@ function Login({ onLogin }) {
     setError('');
     try {
       const data = await api.login(email.trim(), password);
-      onLogin(data.user || { ...DEMO_USER, email: email.trim() }, false);
+      if (!data || !data.user) throw new Error('API offline');
+      onLogin(data.user, false);
     } catch (err) {
       if (email.trim().toLowerCase() === 'admin@college.edu' && password === 'admin123') {
         onLogin(DEMO_USER, true);
@@ -179,6 +180,7 @@ const NAV = [
 function Shell({ user, page, sub, demoAuth, onLogout }) {
   const [data, setData] = useState(null);
   const [demo, setDemo] = useState(demoAuth);
+  const [sampleData, setSampleData] = useState(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(null);
 
@@ -232,7 +234,7 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
           ))}
         </nav>
         <div className="sp" />
-        {demo && <span className="badge badge-demo" title="Backend not reachable, showing sample data">Sample data</span>}
+        {(demo || sampleData) && <span className="badge badge-demo" title="Showing sample data">Sample data</span>}
         <a className="search-pill" href="#/feedback">
           <Icon name="search" size={15} /> Search responses
         </a>
@@ -253,16 +255,33 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
           <div className="card pad muted" aria-label="Loading">Loading…</div>
         ) : (
           <>
-            {page === 'dashboard' && <Dashboard data={data} demo={demo} />}
-            {page === 'forms' && (
-              <Forms
-                data={data} setData={setData} demo={demo} notify={notify}
-                startCreate={sub === 'new'}
-              />
-            )}
-            {page === 'feedback' && <Explorer data={data} demo={demo} notify={notify} />}
-            {page === 'issues' && <IssueBoard data={data} setData={setData} demo={demo} notify={notify} />}
-            {page === 'reports' && <Reports data={data} demo={demo} notify={notify} />}
+            {(() => {
+              const view = sampleData || data;
+              const setView = sampleData ? setSampleData : setData;
+              const isDemo = demo || !!sampleData;
+              return (
+                <>
+                  {page === 'dashboard' && (
+                    <Dashboard
+                      data={view} demo={isDemo}
+                      onSample={!sampleData ? () => setSampleData({
+                        dashboard: demoDashboard, forms: demoForms,
+                        responses: demoResponses, issues: demoIssues,
+                      }) : null}
+                    />
+                  )}
+                  {page === 'forms' && (
+                    <Forms
+                      data={view} setData={setView} demo={isDemo} notify={notify}
+                      startCreate={sub === 'new'}
+                    />
+                  )}
+                  {page === 'feedback' && <Explorer data={view} setData={setView} demo={isDemo} notify={notify} />}
+                  {page === 'issues' && <IssueBoard data={view} setData={setView} demo={isDemo} notify={notify} />}
+                  {page === 'reports' && <Reports data={view} demo={isDemo} notify={notify} />}
+                </>
+              );
+            })()}
           </>
         )}
       </main>
@@ -292,110 +311,244 @@ function PageHead({ title, sub, children }) {
   );
 }
 
-/* ------------------------------ dashboard ------------------------------ */
+/* ------------------------- v5 A+D+E helpers -------------------------
+   A (Culture Amp/Lattice summary) for Dashboard, D (inbox triage)
+   for Responses + Issues, E (college/HOD report) for Reports.
+   Everything below is computed from loaded responses/forms/issues;
+   no invented numbers. Empty live data shows an honest empty state
+   with a labelled sample-data preview. */
 
-function Dashboard({ data, demo }) {
-  const d = data.dashboard;
-  const k = d.kpis || {};
-  const s = d.sentiment || {};
-  const totalSent = Math.max(1, (s.positive || 0) + (s.neutral || 0) + (s.negative || 0));
-  const pct = (n) => Math.round(((n || 0) / totalSent) * 100);
-  const top = (d.topIssues || []).slice(0, 4);
-  const recent = (d.recent && d.recent.length ? d.recent : data.responses.slice(0, 4)).slice(0, 4);
-  const sampleNote = demo ? ' · sample data' : '';
+const normPriority = (p) => String(p || 'low').toLowerCase().replace(/\s+/g, '_');
+const normStatus = (s) => {
+  const v = String(s || 'open').toLowerCase().replace(/\s+/g, '_');
+  if (v === 'in_progress' || v === 'live') return v === 'live' ? 'open' : 'in_progress';
+  if (v === 'resolved' || v === 'closed') return 'resolved';
+  return 'open';
+};
+const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, review: 4 };
+const priorityRank = (p) => PRIORITY_RANK[normPriority(p)] ?? 3;
 
-  // Find a real quote for a topic from loaded responses, if one exists.
-  const quoteFor = (topic, sentiment) => {
-    const matches = data.responses.filter(
-      (r) => !r.spam && r.comment && (r.topic === topic || topic.toLowerCase().includes(String(r.topic || '').toLowerCase().split(' ')[0])),
-    );
-    const hit = matches.find((r) => r.sentiment === sentiment) || matches[0];
+function cleanResponses(responses) {
+  return (responses || []).filter((r) => !r.spam);
+}
+function sentimentCounts(rows) {
+  return {
+    positive: rows.filter((r) => r.sentiment === 'positive').length,
+    neutral: rows.filter((r) => r.sentiment === 'neutral').length,
+    negative: rows.filter((r) => r.sentiment === 'negative').length,
+  };
+}
+function avgRating(rows) {
+  if (!rows.length) return 0;
+  return rows.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / rows.length;
+}
+function themeStats(responses) {
+  const map = new Map();
+  cleanResponses(responses).forEach((r) => {
+    const topic = r.topic && r.topic !== '—' ? r.topic : 'General';
+    if (!map.has(topic)) map.set(topic, []);
+    map.get(topic).push(r);
+  });
+  return [...map.entries()]
+    .map(([topic, rows]) => {
+      const c = sentimentCounts(rows);
+      const total = Math.max(1, rows.length);
+      return {
+        topic, rows, count: rows.length, ...c,
+        favourability: Math.round((c.positive / total) * 100),
+        avg: avgRating(rows),
+      };
+    })
+    .sort((a, b) => b.count - a.count || a.favourability - b.favourability);
+}
+function formStats(data) {
+  const rows = cleanResponses(data.responses);
+  return (data.forms || []).map((form) => {
+    const mine = rows.filter((r) => r.formTitle === form.title);
+    const c = sentimentCounts(mine);
+    const topics = new Set(mine.map((r) => r.topic));
+    const openIssues = (data.issues || []).filter(
+      (i) => normStatus(i.status) !== 'resolved' && topics.has(i.topic),
+    ).length;
+    return {
+      form, rows: mine, count: mine.length, ...c,
+      avg: mine.length ? avgRating(mine) : Number(form.avgRating) || 0,
+      positivePct: mine.length ? Math.round((c.positive / mine.length) * 100) : null,
+      negativePct: mine.length ? Math.round((c.negative / mine.length) * 100) : null,
+      needsAction: mine.filter(
+        (r) => r.sentiment === 'negative' && ['urgent', 'high'].includes(normPriority(r.priority)),
+      ).length,
+      openIssues,
+    };
+  });
+}
+function sortedIssues(issues) {
+  return [...(issues || [])].sort(
+    (a, b) => priorityRank(a.priority) - priorityRank(b.priority)
+      || (b.count || 0) - (a.count || 0),
+  );
+}
+function heatClass(value, goodAt, midAt, invert = false) {
+  if (value === null || value === undefined || Number.isNaN(value)) return 'heat-none';
+  if (!invert) return value >= goodAt ? 'heat-good' : value >= midAt ? 'heat-mid' : 'heat-bad';
+  return value <= goodAt ? 'heat-good' : value <= midAt ? 'heat-mid' : 'heat-bad';
+}
+
+/* ------------------------------ dashboard (A) ------------------------------ */
+
+function Dashboard({ data, demo, onSample }) {
+  const rows = cleanResponses(data.responses);
+  const counts = sentimentCounts(rows);
+  const total = rows.length;
+  const overall = avgRating(rows);
+  const themes = themeStats(data.responses).slice(0, 6);
+  const forms = formStats(data);
+  const fixFirst = sortedIssues(data.issues)
+    .filter((i) => normStatus(i.status) !== 'resolved')
+    .slice(0, 3);
+  const strength = [...rows]
+    .filter((r) => r.sentiment === 'positive')
+    .sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.score || 0) - (a.score || 0))[0];
+  const month = new Date().toLocaleDateString('en-IN', { month: 'long' });
+  const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+
+  const quoteFor = (issue) => {
+    const hit = rows.find((r) => r.topic === issue.topic && r.sentiment === 'negative')
+      || rows.find((r) => r.topic === issue.topic);
     return hit ? hit.comment : null;
   };
 
   return (
     <div className="stack">
       <PageHead
-        title="What needs fixing first?"
-        sub={`All forms · ${(k.responses ?? 0).toLocaleString('en-IN')} responses · average ${Number(k.avgRating ?? 0).toFixed(1)} of 5${sampleNote}`}
+        title={`Student feedback — ${month}`}
+        sub={`${total.toLocaleString('en-IN')} responses · ${data.forms.length} forms${demo ? ' · sample data' : ''}`}
       >
-        <div className="seg" aria-hidden="true">
-          <span className="on">This semester</span>
-          <span>This month</span>
+        <div className="form-actions no-print">
+          <button className="btn btn-ghost" onClick={() => navigate('reports')}>Export</button>
+          <button className="btn btn-primary" onClick={() => navigate('forms/new')}>New form</button>
         </div>
       </PageHead>
 
-      <section className="card" aria-label="Ranked issues">
-        {top.length === 0 ? (
-          <EmptyState title="No repeated issues yet" text="When students mention the same problem, it will rank here." />
-        ) : top.map((issue, i) => {
-          const sentiment = issue.sentiment || 'negative';
-          const quote = quoteFor(issue.topic, sentiment);
-          return (
-            <div className="row" key={issue.topic}>
-              <span className="rank">{i + 1}</span>
-              <div className="row-main">
-                <h3>{issue.topic}</h3>
-                {quote && <p>“{quote}”</p>}
-                <div className="tag-line">
-                  <SentimentBadge sentiment={sentiment} />
-                  {issue.priority && <PriorityBadge priority={issue.priority} />}
-                </div>
-              </div>
-              <div className="meta">
-                <b>{issue.count}</b>
-                <span>mentions</span>
-              </div>
-            </div>
-          );
-        })}
-      </section>
-
-      <div className="grid-2">
-        <section>
-          <h2 className="sec">How students felt</h2>
-          <div className="card pad">
-            <div className="stackbar" role="img" aria-label={`Positive ${pct(s.positive)} percent, neutral ${pct(s.neutral)} percent, negative ${pct(s.negative)} percent`}>
-              <i style={{ width: `${pct(s.positive)}%`, background: '#0e6b4a' }} />
-              <i style={{ width: `${pct(s.neutral)}%`, background: '#e8e1d9' }} />
-              <i style={{ width: `${pct(s.negative)}%`, background: '#c42b1c' }} />
-            </div>
-            <div className="legend">
-              <span><i className="dot" style={{ background: '#0e6b4a' }} />Positive {pct(s.positive)}%</span>
-              <span><i className="dot" style={{ background: '#cdbfb3' }} />Neutral {pct(s.neutral)}%</span>
-              <span><i className="dot" style={{ background: '#c42b1c' }} />Negative {pct(s.negative)}%</span>
-            </div>
-            <p className="sub" style={{ marginTop: 14 }}>
-              Read the comments before acting on the score. A low score with a
-              clear reason is more useful than the number alone.
-            </p>
-            {d.aiSummary && (
-              <div className="note" style={{ marginTop: 16 }}>
-                <b>Summary</b>
-                <p>{d.aiSummary}</p>
-              </div>
+      {total === 0 ? (
+        <section className="card pad empty-hero">
+          <h2>No feedback yet</h2>
+          <p className="sub">
+            Share a form link or QR with students. The summary, themes and
+            heatmap will fill in from real responses — nothing is invented here.
+          </p>
+          <div className="form-actions" style={{ marginTop: 16 }}>
+            <button className="btn btn-primary" onClick={() => navigate('forms')}>Share a form</button>
+            {onSample && (
+              <button className="btn btn-ghost" onClick={onSample}>View sample data</button>
             )}
           </div>
         </section>
-
-        <section>
-          <h2 className="sec">Latest comments</h2>
-          <div className="card pad">
-            {recent.map((r) => (
-              <div className="comment" key={r.id}>
-                <p>“{r.comment}”</p>
-                <div className="comment-meta">
-                  <small>{r.topic || r.formTitle} · {formatDateTime(r.createdAt)}</small>
-                  <SentimentBadge sentiment={r.sentiment} spam={r.spam} />
+      ) : (
+        <div className="summary-grid">
+          <section className="card pad" aria-label="Overall rating">
+            <h2 className="panel-title">Overall rating</h2>
+            <p className="overall-score">{overall.toFixed(1)}<span>/5</span></p>
+            <div
+              className="stackbar" role="img"
+              aria-label={`${counts.positive} positive, ${counts.neutral} neutral, ${counts.negative} negative`}
+            >
+              <i style={{ width: `${pct(counts.positive)}%`, background: '#1e9e62' }} />
+              <i style={{ width: `${pct(counts.neutral)}%`, background: '#e3d5bd' }} />
+              <i style={{ width: `${pct(counts.negative)}%`, background: '#d93a2b' }} />
+            </div>
+            <p className="sub small">
+              {counts.positive} positive · {counts.neutral} neutral · {counts.negative} negative
+            </p>
+            <div style={{ marginTop: 14 }}>
+              {forms.map(({ form, avg, count }) => (
+                <div className="fact" key={form.id}>
+                  <span>{form.title}</span>
+                  <b>{count ? avg.toFixed(1) : '—'}</b>
                 </div>
+              ))}
+            </div>
+            {data.dashboard.aiSummary && (
+              <div className="note" style={{ marginTop: 16 }}>
+                <b>Summary</b>
+                <p>{data.dashboard.aiSummary}</p>
+              </div>
+            )}
+          </section>
+
+          <section className="card pad" aria-label="Themes and heatmap">
+            <h2 className="panel-title">Themes — favourability</h2>
+            {themes.map((t) => (
+              <div className="theme-row" key={t.topic}>
+                <span className="theme-name">{t.topic}</span>
+                <div className="theme-bar" role="img" aria-label={`${t.topic}: ${t.favourability} percent positive, ${t.count} mentions`}>
+                  <i style={{ width: `${(t.positive / t.count) * 100}%`, background: '#1e9e62' }} />
+                  <i style={{ width: `${(t.neutral / t.count) * 100}%`, background: '#e3d5bd' }} />
+                  <i style={{ width: `${(t.negative / t.count) * 100}%`, background: '#d93a2b' }} />
+                </div>
+                <b className="theme-pct">{t.favourability}%</b>
               </div>
             ))}
+
+            <h2 className="panel-title" style={{ marginTop: 28 }}>Heatmap by form</h2>
+            <div className="heatmap" role="table" aria-label="Heatmap by form">
+              <div className="heat-row heat-head" role="row">
+                <span />
+                <span>Rating</span>
+                <span>Positive</span>
+                <span>Needs action</span>
+              </div>
+              {forms.map(({ form, avg, count, positivePct, needsAction }) => (
+                <div className="heat-row" role="row" key={form.id}>
+                  <span className="heat-label">{form.title}</span>
+                  <span className={`heat-cell ${count ? heatClass(avg, 3.5, 2.6) : 'heat-none'}`}>
+                    {count ? avg.toFixed(1) : '—'}
+                  </span>
+                  <span className={`heat-cell ${heatClass(positivePct, 50, 30)}`}>
+                    {positivePct === null ? '—' : `${positivePct}%`}
+                  </span>
+                  <span className={`heat-cell ${heatClass(needsAction, 0, 2, true)}`}>
+                    {needsAction}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="card pad" aria-label="What to fix first">
+            <h2 className="panel-title">What to fix first</h2>
+            {fixFirst.length === 0 && (
+              <p className="sub">No open issues. Repeated complaints will rank here.</p>
+            )}
+            {fixFirst.map((issue) => {
+              const quote = quoteFor(issue);
+              return (
+                <div className="fix-item" key={issue.id}>
+                  <p>
+                    <PriorityBadge priority={normPriority(issue.priority)} />{' '}
+                    <b>{issue.title}</b>
+                  </p>
+                  {quote && <p className="fix-quote">“{quote}”</p>}
+                  <p className="sub small">
+                    {issue.count} mentions · {issue.owner || 'Unassigned'} ·{' '}
+                    {normStatus(issue.status).replace('_', ' ')}
+                  </p>
+                </div>
+              );
+            })}
+            {strength && (
+              <div className="fix-item">
+                <p><span className="badge badge-positive">Strength</span> <b>{strength.topic}</b></p>
+                <p className="fix-quote">“{strength.comment}”</p>
+                <p className="sub small">{strength.formTitle} · {strength.rating} stars</p>
+              </div>
+            )}
             <button className="btn btn-ghost btn-small" style={{ marginTop: 14 }} onClick={() => navigate('feedback')}>
-              See all responses
+              Open inbox
             </button>
-          </div>
-        </section>
-      </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -652,57 +805,94 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
   );
 }
 
-/* ------------------------------- explorer ------------------------------- */
+/* ------------------------------- inbox (D) ------------------------------- */
 
-function Explorer({ data, demo, notify }) {
+function whyPriority(r, mentions) {
+  const bits = [`${r.rating}-star rating`];
+  if (r.sentiment) bits.push(`${r.sentiment} sentiment${typeof r.score === 'number' ? ` (${r.score > 0 ? '+' : ''}${Number(r.score).toFixed(2)})` : ''}`);
+  if (mentions > 1) bits.push(`${mentions} students mentioned ${String(r.topic || 'this').toLowerCase()}`);
+  if (r.spam) bits.push('flagged as possible spam');
+  return `${bits.join(', ')}.`;
+}
+
+function Explorer({ data, setData, demo, notify }) {
   const [q, setQ] = useState('');
   const [sentiment, setSentiment] = useState('');
   const [category, setCategory] = useState('');
-  const [rows, setRows] = useState(data.responses);
-  const [loading, setLoading] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
 
   const categories = useMemo(
     () => [...new Set(data.responses.map((r) => r.category).filter(Boolean))],
     [data.responses],
   );
 
-  useEffect(() => {
-    if (demo) { setRows(data.responses); return; }
-    let alive = true;
-    setLoading(true);
-    const timer = setTimeout(() => {
-      api.responses({ sentiment, q })
-        .then((res) => { if (alive) setRows(res.responses || res || []); })
-        .catch(() => { if (alive) { setRows(data.responses); notify('Showing loaded data — filter request failed'); } })
-        .finally(() => { if (alive) setLoading(false); });
-    }, 300);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [q, sentiment, demo, data.responses, notify]);
-
-  const filtered = rows.filter((r) => {
-    if (category && r.category !== category) return false;
-    if (demo) {
+  const filtered = useMemo(() => {
+    const rows = data.responses.filter((r) => {
+      if (category && r.category !== category) return false;
       if (sentiment && r.sentiment !== sentiment) return false;
       if (q) {
         const hay = `${r.comment} ${r.topic} ${r.formTitle} ${(r.keywords || []).join(' ')}`.toLowerCase();
         if (!hay.includes(q.toLowerCase())) return false;
       }
+      return true;
+    });
+    return rows.sort(
+      (a, b) => priorityRank(a.priority) - priorityRank(b.priority)
+        || new Date(b.createdAt) - new Date(a.createdAt),
+    );
+  }, [data.responses, q, sentiment, category]);
+
+  const selected = filtered.find((r) => r.id === selectedId) || filtered[0] || null;
+  const negativeCount = data.responses.filter((r) => r.sentiment === 'negative' && !r.spam).length;
+  const sameTopic = selected
+    ? cleanResponses(data.responses).filter((r) => r.topic === selected.topic && r.id !== selected.id)
+    : [];
+  const matchingIssue = selected
+    ? sortedIssues(data.issues).find(
+        (i) => i.topic === selected.topic && normStatus(i.status) !== 'resolved',
+      )
+    : null;
+  const owner = matchingIssue?.owner && matchingIssue.owner !== 'Unassigned'
+    ? matchingIssue.owner
+    : 'IT Support';
+
+  const actOnIssue = async (patch, message) => {
+    if (!matchingIssue) {
+      notify('No grouped issue for this topic yet — it will appear when complaints repeat');
+      return;
     }
-    return true;
-  });
+    setData((prev) => ({
+      ...prev,
+      issues: prev.issues.map((i) => (i.id === matchingIssue.id ? { ...i, ...patch } : i)),
+    }));
+    notify(message);
+    if (!demo) {
+      try { await api.updateIssue(matchingIssue.id, patch); } catch { notify('Saved locally — server update failed'); }
+    }
+  };
+
+  const replyDraft = async () => {
+    if (!selected) return;
+    const text = `Thank you for your feedback on ${selected.formTitle}. `
+      + `We have noted: "${selected.comment}" `
+      + (matchingIssue
+        ? `This is grouped under "${matchingIssue.title}" and assigned to ${owner}. We will update once it is resolved.`
+        : 'The department will review this and update you.');
+    notify(await copyText(text) ? 'Reply draft copied' : 'Copy failed');
+  };
 
   return (
     <div className="stack">
       <PageHead
-        title="Responses"
-        sub={loading ? 'Loading…' : `${filtered.length} response${filtered.length === 1 ? '' : 's'}${demo ? ' · sample data' : ''}`}
+        title="Inbox"
+        sub={`${filtered.length} response${filtered.length === 1 ? '' : 's'} · sorted by priority${demo ? ' · sample data' : ''}`}
       />
       <section className="card pad explorer-filters">
         <label className="search-box">
           <Icon name="search" size={16} />
           <input
             value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Search comments or keywords" aria-label="Search feedback"
+            placeholder="Search feedback…" aria-label="Search feedback"
           />
         </label>
         <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
@@ -723,108 +913,270 @@ function Explorer({ data, demo, notify }) {
       </section>
 
       {filtered.length === 0 ? (
-        <div className="card"><EmptyState title="No feedback matches" text="Try a different search or clear the sentiment filter." /></div>
+        <div className="card"><EmptyState title="No feedback matches" text="Try a different search, or share a form to collect responses." /></div>
       ) : (
-        <section className="card" aria-label="Responses list">
-          {filtered.map((r) => (
-            <div className={`row${r.spam ? ' row-spam' : ''}`} key={r.id}>
-              <div className="row-main">
-                <p className="comment-text">“{r.comment}”</p>
-                <p className="row-sub">
-                  {r.name || 'Anonymous'} · {r.formTitle} · {formatDateTime(r.createdAt)}
-                  {r.keywords && r.keywords.length > 0 && <> · {r.keywords.join(', ')}</>}
-                </p>
-                <div className="tag-line">
-                  <SentimentBadge sentiment={r.sentiment} spam={r.spam} />
-                  {r.topic && r.topic !== '—' && <span className="badge badge-neutral">{r.topic}</span>}
-                  <PriorityBadge priority={r.priority} />
-                </div>
-              </div>
-              <div className="meta">
-                <b>{r.rating} of 5</b>
-                <span>rating</span>
-              </div>
+        <div className="inbox-grid">
+          <section className="card inbox-list" aria-label="Needs attention">
+            <div className="inbox-list-head">
+              <b>Needs attention</b>
+              <span className="muted small">{negativeCount} negative</span>
             </div>
-          ))}
-        </section>
+            {filtered.map((r) => (
+              <button
+                key={r.id} type="button"
+                className={`inbox-item${selected && r.id === selected.id ? ' selected' : ''}${r.spam ? ' row-spam' : ''}`}
+                onClick={() => setSelectedId(r.id)}
+                aria-current={selected && r.id === selected.id ? 'true' : undefined}
+              >
+                <span className="tag-line" style={{ marginTop: 0 }}>
+                  <PriorityBadge priority={normPriority(r.priority)} />
+                  {r.topic && r.topic !== '—' && <span className="badge badge-neutral">{r.topic}</span>}
+                  {r.sentiment === 'positive' && <SentimentBadge sentiment="positive" />}
+                </span>
+                <span className="inbox-item-text">{r.comment}</span>
+                <span className="inbox-item-meta">
+                  {r.name || 'Anonymous'} · {r.rating} star{r.rating === 1 ? '' : 's'} · {r.formTitle}
+                </span>
+              </button>
+            ))}
+          </section>
+
+          {selected && (
+            <section className="card pad inbox-detail" aria-label="Feedback detail">
+              <div className="tag-line" style={{ marginTop: 0 }}>
+                <PriorityBadge priority={normPriority(selected.priority)} />
+                {matchingIssue && <span className="badge badge-neutral">Issue: {matchingIssue.title}</span>}
+                <SentimentBadge sentiment={selected.sentiment} spam={selected.spam} />
+              </div>
+              <h2 className="inbox-quote">“{selected.comment}”</h2>
+              <p className="sub">
+                {selected.name || 'Anonymous'} rated {selected.formTitle} {selected.rating} out of 5
+                {' · '}{formatDateTime(selected.createdAt)}.
+                {sameTopic.length > 0
+                  ? ` ${sameTopic.length} more student${sameTopic.length === 1 ? '' : 's'} reported the same topic, so this is grouped for action.`
+                  : ' No other student has reported this topic yet.'}
+              </p>
+              <div className="form-actions" style={{ marginTop: 18 }}>
+                <button
+                  className="btn btn-ink"
+                  onClick={() => actOnIssue({ owner }, `Assigned to ${owner}`)}
+                >
+                  Assign to {owner}
+                </button>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => actOnIssue({ status: 'in_progress' }, 'Marked in progress')}
+                >
+                  Mark in progress
+                </button>
+                <button className="btn btn-ghost" onClick={replyDraft}>Reply</button>
+              </div>
+
+              {sameTopic.length > 0 && (
+                <>
+                  <h3 className="panel-title" style={{ marginTop: 28 }}>Same issue, other students</h3>
+                  {sameTopic.slice(0, 4).map((r) => (
+                    <button key={r.id} type="button" className="same-row" onClick={() => setSelectedId(r.id)}>
+                      <span>“{r.comment}”</span>
+                      <b>{r.rating}★</b>
+                    </button>
+                  ))}
+                </>
+              )}
+            </section>
+          )}
+
+          {selected && (
+            <aside className="card pad inbox-ai" aria-label="AI analysis">
+              <h2 className="panel-title">AI analysis</h2>
+              <p className="ai-label">Result</p>
+              <div className="fact">
+                <span>Sentiment</span>
+                <SentimentBadge sentiment={selected.sentiment} score={typeof selected.score === 'number' ? selected.score : undefined} spam={selected.spam} />
+              </div>
+              <div className="fact"><span>Topic</span><b>{selected.topic || 'General'}</b></div>
+              <div className="fact"><span>Priority</span><b>{normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}</b></div>
+              <div className="fact"><span>Spam</span><b>{selected.spam ? 'Yes — flagged' : 'No'}</b></div>
+              {selected.keywords && selected.keywords.length > 0 && (
+                <>
+                  <p className="ai-label" style={{ marginTop: 18 }}>Keywords</p>
+                  <div className="tag-line">
+                    {selected.keywords.map((k) => <span className="badge badge-neutral" key={k}>{k}</span>)}
+                  </div>
+                </>
+              )}
+              <p className="ai-label" style={{ marginTop: 18 }}>
+                Why {normPriority(selected.priority)}?
+              </p>
+              <p className="sub small">{whyPriority(selected, sameTopic.length + 1)}</p>
+            </aside>
+          )}
+        </div>
       )}
     </div>
   );
 }
 
-/* ------------------------------ issue board ------------------------------ */
+/* ------------------------------ issues inbox (D) ------------------------------ */
 
-const COLUMNS = [
-  { id: 'open', label: 'Open', next: 'in_progress', nextLabel: 'Start' },
-  { id: 'in_progress', label: 'In progress', next: 'resolved', nextLabel: 'Resolve', prev: 'open', prevLabel: 'Reopen' },
-  { id: 'resolved', label: 'Resolved', prev: 'in_progress', prevLabel: 'Reopen' },
-];
+const OWNER_OPTIONS = ['IT Support', 'Network Team', 'Canteen Manager', 'Lab Admin', 'HOD Office', 'Maintenance', 'Warden', 'Unassigned'];
 
 function IssueBoard({ data, setData, demo, notify }) {
-  const move = async (issue, status) => {
+  const [filter, setFilter] = useState('open');
+  const [selectedId, setSelectedId] = useState(null);
+  const [ownerPick, setOwnerPick] = useState('');
+
+  const counts = {
+    open: data.issues.filter((i) => normStatus(i.status) === 'open').length,
+    in_progress: data.issues.filter((i) => normStatus(i.status) === 'in_progress').length,
+    resolved: data.issues.filter((i) => normStatus(i.status) === 'resolved').length,
+  };
+  const visible = sortedIssues(data.issues).filter((i) => normStatus(i.status) === filter);
+  const selected = visible.find((i) => i.id === selectedId) || visible[0] || null;
+  const related = selected
+    ? cleanResponses(data.responses).filter((r) => r.topic === selected.topic)
+    : [];
+
+  const patchIssue = async (issue, patch, message) => {
     setData((prev) => ({
       ...prev,
-      issues: prev.issues.map((i) => (i.id === issue.id ? { ...i, status } : i)),
+      issues: prev.issues.map((i) => (i.id === issue.id ? { ...i, ...patch } : i)),
     }));
-    notify(`“${issue.title}” moved to ${status.replace('_', ' ')}`);
+    notify(message);
     if (!demo) {
-      try { await api.updateIssue(issue.id, status); } catch { notify('Move saved locally — server update failed'); }
+      try { await api.updateIssue(issue.id, patch); } catch { notify('Saved locally — server update failed'); }
     }
   };
-
-  const openCount = data.issues.filter((i) => i.status !== 'resolved').length;
 
   return (
     <div className="stack">
       <PageHead
         title="Issues"
-        sub={`${openCount} still open · repeated complaints, grouped by topic`}
-      />
-      <section className="board">
-        {COLUMNS.map((col) => {
-          const items = data.issues.filter((i) => i.status === col.id);
-          return (
-            <div key={col.id}>
-              <h2 className="sec">{col.label} <span className="muted">· {items.length}</span></h2>
-              <div className="card">
-                {items.length === 0 && <div className="row"><p className="sub">Nothing here.</p></div>}
-                {items.map((issue) => (
-                  <div className="row row-stack" key={issue.id}>
-                    <div className="row-main">
-                      <h3>{issue.title}</h3>
-                      <p>
-                        {issue.count} mentions · {issue.owner || 'Unassigned'}
-                        {issue.note ? ` · ${issue.note}` : ''}
-                      </p>
-                      <div className="tag-line">
-                        <PriorityBadge priority={issue.priority} />
-                        <StatusBadge status={issue.status} />
-                      </div>
-                    </div>
-                    <div className="form-actions">
-                      {col.prev && (
-                        <button className="btn btn-ghost btn-small" onClick={() => move(issue, col.prev)}>
-                          {col.prevLabel}
-                        </button>
-                      )}
-                      {col.next && (
-                        <button className="btn btn-soft btn-small" onClick={() => move(issue, col.next)}>
-                          {col.nextLabel}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+        sub={`${counts.open + counts.in_progress} still open · repeated complaints, grouped by topic`}
+      >
+        <div className="seg" role="group" aria-label="Issue status">
+          {[['open', `Open · ${counts.open}`], ['in_progress', `In progress · ${counts.in_progress}`], ['resolved', `Resolved · ${counts.resolved}`]].map(([value, label]) => (
+            <button
+              key={value} type="button"
+              className={filter === value ? 'seg-btn on' : 'seg-btn'}
+              onClick={() => { setFilter(value); setSelectedId(null); }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </PageHead>
+
+      {data.issues.length === 0 ? (
+        <div className="card"><EmptyState title="No issues yet" text="When students repeat the same complaint, it groups into an issue here." /></div>
+      ) : visible.length === 0 ? (
+        <div className="card"><EmptyState title="Nothing here" text={`No ${filter.replace('_', ' ')} issues right now.`} /></div>
+      ) : (
+        <div className="inbox-grid">
+          <section className="card inbox-list" aria-label="Issues list">
+            <div className="inbox-list-head">
+              <b>{filter.replace('_', ' ').replace(/^./, (c) => c.toUpperCase())}</b>
+              <span className="muted small">{visible.length} issue{visible.length === 1 ? '' : 's'}</span>
             </div>
-          );
-        })}
-      </section>
+            {visible.map((issue) => (
+              <button
+                key={issue.id} type="button"
+                className={`inbox-item${selected && issue.id === selected.id ? ' selected' : ''}`}
+                onClick={() => { setSelectedId(issue.id); setOwnerPick(''); }}
+              >
+                <span className="tag-line" style={{ marginTop: 0 }}>
+                  <PriorityBadge priority={normPriority(issue.priority)} />
+                  <span className="badge badge-neutral">{issue.topic}</span>
+                </span>
+                <span className="inbox-item-text"><b>{issue.title}</b></span>
+                <span className="inbox-item-meta">
+                  {issue.count} mentions · {issue.owner || 'Unassigned'}
+                </span>
+              </button>
+            ))}
+          </section>
+
+          {selected && (
+            <section className="card pad inbox-detail" aria-label="Issue detail">
+              <div className="tag-line" style={{ marginTop: 0 }}>
+                <PriorityBadge priority={normPriority(selected.priority)} />
+                <StatusBadge status={normStatus(selected.status)} />
+                <span className="badge badge-neutral">{selected.topic}</span>
+              </div>
+              <h2 className="inbox-quote">{selected.title}</h2>
+              <p className="sub">
+                {selected.count} student mention{selected.count === 1 ? '' : 's'}
+                {selected.note ? ` · ${selected.note}` : ''}
+                {' · '}owner: {selected.owner || 'Unassigned'}
+              </p>
+              <div className="form-actions" style={{ marginTop: 18 }}>
+                {normStatus(selected.status) === 'open' && (
+                  <button className="btn btn-ink" onClick={() => patchIssue(selected, { status: 'in_progress' }, 'Marked in progress')}>
+                    Mark in progress
+                  </button>
+                )}
+                {normStatus(selected.status) === 'in_progress' && (
+                  <>
+                    <button className="btn btn-ink" onClick={() => patchIssue(selected, { status: 'resolved' }, 'Issue resolved')}>
+                      Resolve
+                    </button>
+                    <button className="btn btn-ghost" onClick={() => patchIssue(selected, { status: 'open' }, 'Reopened')}>
+                      Reopen
+                    </button>
+                  </>
+                )}
+                {normStatus(selected.status) === 'resolved' && (
+                  <button className="btn btn-ghost" onClick={() => patchIssue(selected, { status: 'in_progress' }, 'Reopened')}>
+                    Reopen
+                  </button>
+                )}
+              </div>
+
+              <h3 className="panel-title" style={{ marginTop: 28 }}>Student comments</h3>
+              {related.length === 0 && <p className="sub">No loaded comments for this topic.</p>}
+              {related.slice(0, 5).map((r) => (
+                <div className="same-row" key={r.id}>
+                  <span>“{r.comment}”</span>
+                  <b>{r.rating}★</b>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {selected && (
+            <aside className="card pad inbox-ai" aria-label="Issue action panel">
+              <h2 className="panel-title">Action</h2>
+              <div className="fact"><span>Priority</span><b>{normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}</b></div>
+              <div className="fact"><span>Mentions</span><b>{selected.count}</b></div>
+              <div className="fact"><span>Status</span><b>{normStatus(selected.status).replace('_', ' ')}</b></div>
+              <div className="fact"><span>Owner</span><b>{selected.owner || 'Unassigned'}</b></div>
+              <label className="field" style={{ marginTop: 18 }}>
+                <span>Assign to</span>
+                <select value={ownerPick} onChange={(e) => setOwnerPick(e.target.value)}>
+                  <option value="">Choose owner…</option>
+                  {OWNER_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+                </select>
+              </label>
+              <button
+                className="btn btn-primary btn-block" style={{ marginTop: 12 }}
+                disabled={!ownerPick}
+                onClick={() => patchIssue(selected, { owner: ownerPick }, `Assigned to ${ownerPick}`)}
+              >
+                Assign
+              </button>
+              <p className="sub small" style={{ marginTop: 14 }}>
+                Resolved issues appear in the report action list, so students
+                can see feedback leads to change.
+              </p>
+            </aside>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-/* -------------------------------- reports -------------------------------- */
+/* -------------------------------- reports (E) -------------------------------- */
 
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -836,23 +1188,32 @@ function downloadBlob(blob, filename) {
 }
 
 function Reports({ data, demo, notify }) {
-  const [category, setCategory] = useState('');
   const [exporting, setExporting] = useState(false);
-  const d = data.dashboard;
-  const resolved = data.issues.filter((i) => i.status === 'resolved');
-  const inProgress = data.issues.filter((i) => i.status === 'in_progress');
+  const rows = cleanResponses(data.responses);
+  const overall = avgRating(rows);
+  const forms = formStats(data);
+  const actions = sortedIssues(data.issues).slice(0, 6);
+  const tagged = [
+    ...rows
+      .filter((r) => r.sentiment === 'negative')
+      .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || (a.score || 0) - (b.score || 0))
+      .slice(0, 2),
+    ...rows
+      .filter((r) => r.sentiment === 'positive')
+      .sort((a, b) => (b.score || 0) - (a.score || 0))
+      .slice(0, 1),
+  ];
+  const monthYear = new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const withData = forms.filter((f) => f.count > 0);
+  const lowest = [...withData].sort((a, b) => a.avg - b.avg)[0];
+  const highest = [...withData].sort((a, b) => b.avg - a.avg)[0];
 
-  const byCategory = useMemo(() => {
-    const map = new Map();
-    data.forms.forEach((f) => {
-      const entry = map.get(f.category) || { category: f.category, responses: 0, ratingSum: 0, forms: 0 };
-      entry.responses += f.responses || 0;
-      entry.ratingSum += (f.avgRating || 0) * (f.responses || 0);
-      entry.forms += 1;
-      map.set(f.category, entry);
-    });
-    return [...map.values()].sort((a, b) => b.responses - a.responses);
-  }, [data.forms]);
+  const statusFor = (f) => {
+    if (!f.count) return ['No data', 'status-none'];
+    if (f.avg < 2.5 || (f.negativePct ?? 0) >= 60) return ['Action needed', 'status-action'];
+    if (f.avg >= 4) return ['Good', 'status-good'];
+    return ['Watch', 'status-watch'];
+  };
 
   const exportCsv = async () => {
     setExporting(true);
@@ -878,102 +1239,121 @@ function Reports({ data, demo, notify }) {
     }
   };
 
-  const facts = [
-    ['Responses', (d.kpis?.responses ?? 0).toLocaleString('en-IN')],
-    ['Average rating', `${Number(d.kpis?.avgRating ?? 0).toFixed(1)} of 5`],
-    ['Positive', `${d.kpis?.positivePct ?? 0}%`],
-    ['Negative', `${d.kpis?.negativePct ?? 0}%`],
-    ['Issues resolved', String(resolved.length)],
-    ['Issues in progress', String(inProgress.length)],
-  ];
-
   return (
     <div className="stack print-area">
-      <PageHead title="Reports" sub="Semester report · share this with the department">
+      <section className="report-banner">
+        <div>
+          <h1>Student Feedback Report</h1>
+          <p>{monthYear}{demo ? ' · Sample data' : ''} · For HOD / Principal review</p>
+        </div>
         <div className="form-actions no-print">
-          <button className="btn btn-ghost" onClick={() => window.print()}>Print report</button>
-          <button className="btn btn-primary" onClick={exportCsv} disabled={exporting}>
+          <button className="btn btn-ghost" onClick={exportCsv} disabled={exporting}>
             {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
+          <button className="btn btn-light" onClick={() => window.print()}>Download PDF</button>
         </div>
-      </PageHead>
+      </section>
 
-      <div className="grid-2">
+      <section className="card report-table-wrap" aria-label="Report by form">
+        <table className="report-table">
+          <thead>
+            <tr>
+              <th>Form / Department</th>
+              <th>Responses</th>
+              <th>Avg rating</th>
+              <th>Positive</th>
+              <th>Negative</th>
+              <th>Open issues</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {forms.map((f) => {
+              const [label, cls] = statusFor(f);
+              return (
+                <tr key={f.form.id}>
+                  <td>
+                    <b>{f.form.title}</b>
+                    <span className="report-cat">{f.form.category}</span>
+                  </td>
+                  <td>{f.count.toLocaleString('en-IN')}</td>
+                  <td>
+                    <span className={`heat-cell ${f.count ? heatClass(f.avg, 3.5, 2.6) : 'heat-none'}`}>
+                      {f.count ? `${f.avg.toFixed(1)} / 5` : '—'}
+                    </span>
+                  </td>
+                  <td>{f.positivePct === null ? '—' : `${f.positivePct}%`}</td>
+                  <td>{f.negativePct === null ? '—' : `${f.negativePct}%`}</td>
+                  <td>{f.openIssues}</td>
+                  <td><span className={cls}>{label}</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {rows.length === 0 && (
+          <p className="sub" style={{ padding: '0 18px 18px' }}>
+            No responses yet — collect feedback through a form link or QR and
+            this report will fill in.
+          </p>
+        )}
+      </section>
+
+      <div className="report-grid">
         <section>
-          <h2 className="sec">This semester</h2>
-          <div className="card pad">
-            {facts.map(([label, value]) => (
-              <div className="fact" key={label}><span>{label}</span><b>{value}</b></div>
-            ))}
-            {d.aiSummary && (
-              <div className="note" style={{ marginTop: 16 }}>
-                <b>Summary</b>
-                <p>{d.aiSummary}</p>
+          <h2 className="sec">Tagged comments</h2>
+          {tagged.length === 0 && <p className="sub">No comments yet.</p>}
+          {tagged.map((r) => {
+            const issue = data.issues.find((i) => i.topic === r.topic);
+            return (
+              <div
+                key={r.id}
+                className={`tagged ${r.sentiment === 'positive' ? 'tagged-pos' : 'tagged-neg'}`}
+              >
+                <p>“{r.comment}”</p>
+                <p className="sub small">
+                  Tag: {r.topic} · {normPriority(r.priority).replace(/^./, (c) => c.toUpperCase())}
+                  {issue?.owner ? ` · ${issue.owner}` : ''}
+                </p>
               </div>
-            )}
-            <div className="form-actions no-print" style={{ marginTop: 16 }}>
+            );
+          })}
+          {data.dashboard.aiSummary && (
+            <div className="note" style={{ marginTop: 18 }}>
+              <b>Summary</b>
+              <p>{data.dashboard.aiSummary}</p>
               <button
-                className="btn btn-ghost btn-small"
-                onClick={async () => notify(await copyText(d.aiSummary || '') ? 'Summary copied' : 'Copy failed')}
+                className="btn btn-ghost btn-small no-print" style={{ marginTop: 10 }}
+                onClick={async () => notify(await copyText(data.dashboard.aiSummary || '') ? 'Summary copied' : 'Copy failed')}
               >
                 Copy summary
               </button>
             </div>
-          </div>
-
-          <h2 className="sec">Responses by category</h2>
-          <div className="card">
-            <div className="row">
-              <label className="field" style={{ flex: 1 }}>
-                <span>Category</span>
-                <select value={category} onChange={(e) => setCategory(e.target.value)}>
-                  <option value="">All categories</option>
-                  {byCategory.map((c) => <option key={c.category}>{c.category}</option>)}
-                </select>
-              </label>
-            </div>
-            {byCategory
-              .filter((c) => !category || c.category === category)
-              .map((c) => (
-                <div className="row" key={c.category}>
-                  <div className="row-main"><h3>{c.category}</h3></div>
-                  <div className="meta">
-                    <b>{c.responses.toLocaleString('en-IN')}</b>
-                    <span>responses · {c.responses ? (c.ratingSum / c.responses).toFixed(1) : '—'} of 5</span>
-                  </div>
-                </div>
-              ))}
-          </div>
+          )}
         </section>
 
         <section>
-          <h2 className="sec">Actions taken</h2>
-          <div className="card">
-            {resolved.length === 0 && inProgress.length === 0 && (
-              <div className="row"><p className="sub">No actions yet. Resolve an issue and it will show here.</p></div>
-            )}
-            {resolved.map((issue) => (
-              <div className="row" key={issue.id}>
-                <div className="row-main">
-                  <h3>{issue.title}</h3>
-                  <p>{issue.note || `Requested by ${issue.count} students`}</p>
-                  <div className="tag-line"><span className="badge badge-positive">Done</span></div>
-                </div>
-              </div>
-            ))}
-            {inProgress.map((issue) => (
-              <div className="row" key={issue.id}>
-                <div className="row-main">
-                  <h3>{issue.title}</h3>
-                  <p>{issue.count} mentions{issue.note ? ` · ${issue.note}` : ''}</p>
-                  <div className="tag-line"><span className="badge badge-priority-medium">In progress</span></div>
-                </div>
+          <h2 className="sec">Action list</h2>
+          <div className="card pad">
+            {actions.length === 0 && <p className="sub">No actions yet. Grouped issues will list here.</p>}
+            {actions.map((issue) => (
+              <div className="fact" key={issue.id}>
+                <span style={{ color: 'var(--ink)' }}>{issue.title}</span>
+                {normStatus(issue.status) === 'resolved'
+                  ? <span className="badge badge-positive">Resolved</span>
+                  : normStatus(issue.status) === 'in_progress'
+                    ? <span className="badge badge-priority-medium">In progress</span>
+                    : <PriorityBadge priority={normPriority(issue.priority)} />}
               </div>
             ))}
           </div>
-          <p className="sub" style={{ marginTop: 14 }}>
-            Students can be shown this page. It is the proof that feedback leads to change.
-          </p>
+          {lowest && highest && lowest.form.id !== highest.form.id && (
+            <p className="sub" style={{ marginTop: 14 }}>
+              Compared with college average {overall.toFixed(1)} / 5,{' '}
+              {lowest.form.title} is {(overall - lowest.avg).toFixed(1)} below and{' '}
+              {highest.form.title} is {(highest.avg - overall).toFixed(1)} above.
+            </p>
+          )}
         </section>
       </div>
     </div>
