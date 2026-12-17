@@ -12,14 +12,6 @@ const json = (data, status = 200, extraHeaders = {}) =>
     headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 const err = (message, status = 400) => json({ error: message }, status);
-// SHA-256 of the owner's private admin-link key. The key itself is never
-// committed; login is rejected without it, so the public site and the
-// public repo reveal no way into the admin area.
-const ADMIN_KEY_HASH = "0ceaf780274c4202c642293667501ef1638db4dcdbce9e8b315658ca9fde6268";
-async function sha256Hex(text) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
 function shapeResponse(r) {
@@ -85,10 +77,7 @@ export async function onRequest(context) {
   try {
     // --- auth ---
     if (path === "/api/auth/login" && method === "POST") {
-      const { email, password, accessKey } = await readBody(request);
-      if (!accessKey || (await sha256Hex(String(accessKey))) !== ADMIN_KEY_HASH) {
-        return err("Invalid email or password", 401);
-      }
+      const { email, password } = await readBody(request);
       if (!email || !password) return err("Email and password required");
       const user = await db.prepare(
         "SELECT * FROM users WHERE email = ?"

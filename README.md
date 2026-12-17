@@ -69,10 +69,8 @@ server, MongoDB. One Cloudflare project = frontend + API + database.
 ## Admin access
 
 The public home's top bar has a lock icon that opens admin sign-in
-(`#/admin`). The API still rejects login attempts without the owner's
-private-link key: the owner's device remembers the key after the private
-link is opened once, and any other device is asked to type it. Students
-use the public home / form links and need no login.
+(`#/admin`) with email and password only — no private link or access
+key. Students use the public home / form links and need no login.
 
 ## Demo logins
 

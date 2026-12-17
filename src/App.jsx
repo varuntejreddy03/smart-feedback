@@ -40,8 +40,6 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const isAdminRoute = route === 'admin' || route.startsWith('admin/');
-  const adminKey = route.startsWith('admin/')
-    ? decodeURIComponent(route.slice('admin/'.length)) : null;
 
   useEffect(() => {
     let alive = true;
@@ -51,15 +49,6 @@ export default function App() {
       .finally(() => { if (alive) setAuthChecked(true); });
     return () => { alive = false; };
   }, []);
-
-  // Remember the private-link key on the owner's own device only, so the
-  // top-nav admin icon can sign him in without the bookmark. The key is
-  // never in the bundle/repo; other devices are asked for it.
-  useEffect(() => {
-    if (adminKey) {
-      try { window.localStorage.setItem('feedsmart-admin-key', adminKey); } catch { /* private mode */ }
-    }
-  }, [adminKey]);
 
   if (route.startsWith('f/')) {
     return <PublicForm slug={decodeURIComponent(route.slice(2)) || 'course-feedback'} />;
@@ -75,11 +64,10 @@ export default function App() {
   }
 
   if (!user) {
-    // Top-nav lock icon (and the owner's private link) open admin sign-in.
-    // The API still rejects login without the private key, so only the
-    // owner can get in. Every other public route is the student home.
+    // Top-nav lock icon opens admin sign-in (email + password only).
+    // Every other public route is the student home.
     if (isAdminRoute) {
-      return <Login accessKey={adminKey} onLogin={(u) => { setUser(u); navigate('dashboard'); }} />;
+      return <Login onLogin={(u) => { setUser(u); navigate('dashboard'); }} />;
     }
     return <PublicHome />;
   }
@@ -156,32 +144,23 @@ function PublicHome() {
 
 /* -------------------------------- login -------------------------------- */
 
-function Login({ onLogin, accessKey }) {
+function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // Key comes from the private link, or this device's memory of it.
-  // A device without it (icon tapped elsewhere) is asked to type it.
-  const [keyInput, setKeyInput] = useState(() => {
-    if (accessKey) return accessKey;
-    try { return window.localStorage.getItem('feedsmart-admin-key') || ''; } catch { return ''; }
-  });
-  const [showKey, setShowKey] = useState(() => !keyInput);
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     try {
-      const data = await api.login(email.trim(), password, keyInput.trim());
+      const data = await api.login(email.trim(), password);
       if (!data || !data.user) throw new Error('API offline');
-      try { window.localStorage.setItem('feedsmart-admin-key', keyInput.trim()); } catch { /* private mode */ }
       onLogin(data.user);
     } catch (err) {
-      setShowKey(true);
       setError(err.status === 401 || err.status === 403
-        ? 'Wrong email, password or access key.'
+        ? 'Wrong email or password.'
         : 'Could not reach the server. Try again.');
     } finally {
       setBusy(false);
@@ -208,16 +187,6 @@ function Login({ onLogin, accessKey }) {
               onChange={(e) => setPassword(e.target.value)} placeholder="Your password"
             />
           </label>
-          {showKey && (
-            <label className="field">
-              <span>Access key</span>
-              <input
-                type="password" value={keyInput} required autoComplete="off"
-                onChange={(e) => setKeyInput(e.target.value)}
-                placeholder="Key from your private admin link"
-              />
-            </label>
-          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
