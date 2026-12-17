@@ -226,6 +226,23 @@ export async function onRequest(context) {
     }
 
     const formMatch = path.match(/^\/api\/forms\/([^/]+)$/);
+    if (formMatch && method === "DELETE") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const key = decodeURIComponent(formMatch[1]);
+      const form = /^\d+$/.test(key)
+        ? await db.prepare("SELECT * FROM forms WHERE id = ?").bind(Number(key)).first()
+        : await db.prepare("SELECT * FROM forms WHERE slug = ?").bind(key).first();
+      if (!form) return err("Form not found", 404);
+      // No ON DELETE CASCADE in schema — remove children first.
+      await db.prepare(
+        "DELETE FROM analysis WHERE response_id IN (SELECT id FROM responses WHERE form_id = ?)"
+      ).bind(form.id).run();
+      await db.prepare("DELETE FROM responses WHERE form_id = ?").bind(form.id).run();
+      await db.prepare("DELETE FROM questions WHERE form_id = ?").bind(form.id).run();
+      await db.prepare("DELETE FROM forms WHERE id = ?").bind(form.id).run();
+      return json({ ok: true, deleted: { id: form.id, slug: form.slug, title: form.title } });
+    }
     if (formMatch && method === "GET") {
       const form = await db.prepare(
         FORM_SELECT + " WHERE f.slug = ? GROUP BY f.id"

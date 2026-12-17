@@ -164,6 +164,7 @@ the frontend).
 | POST | `/api/auth/logout` | Log out | Logged in |
 | GET | `/api/auth/me` | Current user + role | Logged in |
 | POST | `/api/forms` | Create a feedback form | Admin |
+| DELETE | `/api/forms/[id]` | Delete a form with its questions, responses and analysis | Admin |
 | GET | `/api/forms/[slug]` | Public form data for the QR/link page | Public |
 | POST | `/api/forms/[slug]/responses` | Submit ratings + comment → JS AI analysis → save to D1 | Public (rate-limited) |
 | GET | `/api/dashboard?category=&from=&to=` | Aggregated stats (SQL aggregates on D1) | Admin / Faculty (scoped) |

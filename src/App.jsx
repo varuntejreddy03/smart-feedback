@@ -593,6 +593,27 @@ function slugify(text) {
 function Forms({ data, setData, demo, notify, startCreate }) {
   const [creating, setCreating] = useState(startCreate);
   const [qrForm, setQrForm] = useState(null);
+  const [deleteForm, setDeleteForm] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const confirmDelete = async () => {
+    if (!deleteForm || deleting) return;
+    setDeleting(true);
+    try {
+      if (!demo) await api.deleteForm(deleteForm.id ?? deleteForm.slug);
+      setData((prev) => ({
+        ...prev,
+        forms: prev.forms.filter((f) => f !== deleteForm && f.id !== deleteForm.id),
+        responses: (prev.responses || []).filter((r) => r.formTitle !== deleteForm.title),
+      }));
+      notify(`Deleted “${deleteForm.title}”`);
+      setDeleteForm(null);
+    } catch {
+      notify('Could not delete form — try again');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => { if (startCreate) setCreating(true); }, [startCreate]);
 
@@ -651,11 +672,37 @@ function Forms({ data, setData, demo, notify, startCreate }) {
                   <a className="btn btn-soft btn-small" href={`#/f/${form.slug}`} target="_blank" rel="noreferrer">
                     Open form
                   </a>
+                  <button
+                    className="btn btn-danger btn-small"
+                    onClick={() => setDeleteForm(form)}
+                    aria-label={`Delete ${form.title}`}
+                  >
+                    <Icon name="trash" size={15} /> Delete
+                  </button>
                 </div>
               </div>
             </div>
           ))}
         </section>
+      )}
+
+      {deleteForm && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteForm(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label={`Delete ${deleteForm.title}`}>
+            <h3>Delete this form?</h3>
+            <p className="sub">
+              “{deleteForm.title}” and its {(deleteForm.responses ?? 0).toLocaleString('en-IN')} response{(deleteForm.responses ?? 0) === 1 ? '' : 's'} will be permanently deleted. The student link will stop working. This cannot be undone.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setDeleteForm(null)} disabled={deleting}>
+                Cancel
+              </button>
+              <button className="btn btn-danger-solid btn-small" onClick={confirmDelete} disabled={deleting}>
+                <Icon name="trash" size={15} /> {deleting ? 'Deleting…' : 'Delete form'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {qrForm && (

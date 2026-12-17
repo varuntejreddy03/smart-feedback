@@ -35,6 +35,8 @@ export const api = {
   forms: () => request('/api/forms'),
   createForm: (payload) =>
     request('/api/forms', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteForm: (id) =>
+    request(`/api/forms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   form: (slug) => request(`/api/forms/${encodeURIComponent(slug)}`),
   submitResponse: (slug, payload) =>
     request(`/api/forms/${encodeURIComponent(slug)}/responses`, {

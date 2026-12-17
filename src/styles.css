@@ -87,6 +87,10 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--in
 .btn-ghost:hover { border-color: var(--accent); text-decoration: none; }
 .btn-soft { background: var(--rank-bg); color: var(--rank-ink); }
 .btn-soft:hover { background: #f1e2d4; text-decoration: none; }
+.btn-danger { background: #fff; border-color: #e5b8ac; color: #b3261e; }
+.btn-danger:hover:not(:disabled) { background: #fdf0ec; border-color: #b3261e; text-decoration: none; }
+.btn-danger-solid { background: #b3261e; color: #fff; }
+.btn-danger-solid:hover:not(:disabled) { background: #8f1d17; text-decoration: none; }
 .btn-small { height: 36px; padding: 0 14px; font-size: 13px; }
 .btn-block { width: 100%; }
 .btn-large { height: 52px; font-size: 15px; }
@@ -683,7 +687,7 @@ input, select, textarea { font-size: 16px; } /* stops iOS focus zoom */
   .row { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px; }
   .meta { margin-left: 0; text-align: left; }
   .meta .form-actions { justify-content: stretch !important; }
-  .meta .form-actions .btn { flex: 1; }
+  .meta .form-actions .btn { flex: 1 1 40%; }
   .form-link { font-size: 12.5px; }
   .question-row { display: grid; grid-template-columns: 28px 1fr 40px; gap: 8px; }
   .question-row select { grid-column: 2 / -1; width: 100%; order: 0; }
