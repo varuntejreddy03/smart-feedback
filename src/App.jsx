@@ -72,7 +72,7 @@ export default function App() {
   }, []);
 
   if (route.startsWith('f/')) {
-    return <PublicForm slug={decodeURIComponent(route.slice(2)) || 'course-feedback'} />;
+    return <PublicForm slug={decodeURIComponent(route.slice(2))} />;
   }
 
   if (!authChecked && isAdminRoute) {
@@ -113,12 +113,6 @@ export default function App() {
 
 /* ----------------------------- public home ----------------------------- */
 
-const FALLBACK_FORMS = [
-  { slug: 'course-feedback', title: 'Course Feedback', category: 'Academics', description: 'Share your experience with teaching, syllabus coverage and faculty support.' },
-  { slug: 'lab-facilities', title: 'Lab Facilities', category: 'Infrastructure', description: 'Tell us about lab systems, software, equipment and lab support.' },
-  { slug: 'canteen-services', title: 'Canteen Services', category: 'Campus Life', description: 'Rate canteen food quality, hygiene, pricing and service.' },
-];
-
 function AdminIconLink() {
   return (
     <a
@@ -131,12 +125,12 @@ function AdminIconLink() {
 }
 
 function PublicHome() {
-  const [forms, setForms] = useState(FALLBACK_FORMS);
+  const [forms, setForms] = useState(null);
   useEffect(() => {
     let alive = true;
     api.publicForms()
-      .then((d) => { if (alive && d && Array.isArray(d.forms) && d.forms.length) setForms(d.forms); })
-      .catch(() => { /* keep fallback list */ });
+      .then((d) => { if (alive) setForms(d && Array.isArray(d.forms) ? d.forms : []); })
+      .catch(() => { if (alive) setForms([]); });
     return () => { alive = false; };
   }, []);
   return (
@@ -148,8 +142,12 @@ function PublicHome() {
         <p className="sub">
           Pick a form below. It takes about a minute, and no login is needed.
         </p>
+        {forms === null && <p className="sub">Loading forms…</p>}
+        {forms !== null && forms.length === 0 && (
+          <p className="sub">No forms are open right now. Please use the link or QR shared by your department.</p>
+        )}
         <div className="public-forms">
-          {forms.map((f) => (
+          {(forms || []).map((f) => (
             <a key={f.slug} className="card public-form-card" href={`#/f/${f.slug}`}>
               <span className="public-form-cat">{f.category}</span>
               <b>{f.title}</b>
@@ -615,8 +613,14 @@ function Dashboard({ data, demo, onSample }) {
 
 /* -------------------------------- forms -------------------------------- */
 
-function slugify(text) {
-  return text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'feedback-form';
+// Random form link, same shape the server generates: #/f/k7x2-9p4m-q8zd
+function randomSlug() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const chars = [...bytes].map((b) => alphabet[b % alphabet.length]);
+  return [chars.slice(0, 4), chars.slice(4, 8), chars.slice(8, 12)]
+    .map((g) => g.join('')).join('-');
 }
 
 const FORM_CATEGORIES = ['Academics', 'Laboratory', 'Canteen', 'Hostel', 'Events', 'Placement', 'Library', 'Transport', 'General'];
@@ -631,6 +635,8 @@ function Forms({ data, setData, demo, notify, startCreate }) {
   const [deleting, setDeleting] = useState(false);
   const [editForm, setEditForm] = useState(null);
   const [busyFormId, setBusyFormId] = useState(null);
+  const [regenForm, setRegenForm] = useState(null);
+  const [regenerating, setRegenerating] = useState(false);
 
   const replaceForm = (updated) => {
     setData((prev) => ({
@@ -666,10 +672,7 @@ function Forms({ data, setData, demo, notify, startCreate }) {
     try {
       let copy;
       if (demo) {
-        const taken = new Set(data.forms.map((f) => f.slug));
-        let slug = `${form.slug}-copy`;
-        let n = 2;
-        while (taken.has(slug)) { slug = `${form.slug}-copy-${n}`; n += 1; }
+        const slug = randomSlug();
         copy = {
           ...form, id: Date.now(), slug, title: `${form.title} (copy)`,
           status: 'Closed', responses: 0, avgRating: 0,
@@ -689,6 +692,28 @@ function Forms({ data, setData, demo, notify, startCreate }) {
       notify('Could not duplicate form — try again');
     } finally {
       setBusyFormId(null);
+    }
+  };
+
+  const confirmRegen = async () => {
+    if (!regenForm || regenerating) return;
+    setRegenerating(true);
+    try {
+      let updated;
+      if (demo) {
+        updated = { ...regenForm, slug: randomSlug() };
+      } else {
+        const res = await api.regenerateLink(regenForm.id ?? regenForm.slug);
+        updated = { ...regenForm, ...(res.form || res) };
+      }
+      replaceForm(updated);
+      setRegenForm(null);
+      const copied = await copyText(publicLink(updated.slug));
+      notify(copied ? 'New random link copied — old link stopped' : `New link: #/f/${updated.slug}`);
+    } catch {
+      notify('Could not create a new link — try again');
+    } finally {
+      setRegenerating(false);
     }
   };
 
@@ -788,6 +813,14 @@ function Forms({ data, setData, demo, notify, startCreate }) {
                     Duplicate
                   </button>
                   <button
+                    className="btn btn-ghost btn-small"
+                    onClick={() => setRegenForm(form)}
+                    disabled={busyFormId === form.id}
+                    title="Replace with a new random link (old link stops working)"
+                  >
+                    New link
+                  </button>
+                  <button
                     className="btn btn-danger btn-small"
                     onClick={() => setDeleteForm(form)}
                     aria-label={`Delete ${form.title}`}
@@ -809,6 +842,27 @@ function Forms({ data, setData, demo, notify, startCreate }) {
           onClose={() => setEditForm(null)}
           onSaved={(updated) => { replaceForm(updated); setEditForm(null); }}
         />
+      )}
+
+      {regenForm && (
+        <div className="modal-backdrop" onClick={() => !regenerating && setRegenForm(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label={`New link for ${regenForm.title}`}>
+            <h3>New random link?</h3>
+            <p className="sub">
+              “{regenForm.title}” gets a fresh random link and the current link
+              (#/f/{regenForm.slug}) stops working immediately. Share the new
+              link or QR with students after this.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setRegenForm(null)} disabled={regenerating}>
+                Cancel
+              </button>
+              <button className="btn btn-primary btn-small" onClick={confirmRegen} disabled={regenerating}>
+                {regenerating ? 'Creating…' : 'Create new link'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {deleteForm && (
@@ -1003,7 +1057,6 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
   const [publishLive, setPublishLive] = useState(true);
   const [questions, setQuestions] = useState(FORM_TEMPLATES[2].questions.map((x) => ({ ...x, options: [...x.options] })));
   const [busy, setBusy] = useState(false);
-  const slug = slugify(title || 'feedback-form');
   const estSeconds = questions.length * 12 + 15;
 
   const applyTemplate = (t) => {
@@ -1036,12 +1089,12 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
     if (badChoice) { notify(`“${badChoice.label}” needs at least 2 options`); return; }
     setBusy(true);
     const payload = {
-      title: title.trim(), slug, category, description: description.trim(),
+      title: title.trim(), category, description: description.trim(),
       anonymous, closesAt: closesAt || null, status: publishLive ? 'Open' : 'Closed',
       questions: clean,
     };
     let form = {
-      id: Date.now(), ...payload, status: publishLive ? 'Open' : 'Closed', responses: 0, avgRating: 0,
+      id: Date.now(), slug: randomSlug(), ...payload, status: publishLive ? 'Open' : 'Closed', responses: 0, avgRating: 0,
       questions: clean.map((x, i) => ({ id: i + 1, ...x })),
     };
     if (!demo) {
@@ -1189,13 +1242,9 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
             ))}
           </ol>
           <p className="sub small">{questions.length} questions · about {Math.max(1, Math.round(estSeconds / 60))} minute · {anonymous ? 'anonymous' : 'name shown'}</p>
-          <div className="qr-box"><QrPlaceholder value={publicLink(slug)} size={168} /></div>
-          <p className="qr-url">#/f/{slug}</p>
-          <div className="form-actions center">
-            <button type="button" className="btn btn-ghost btn-small"
-              onClick={async () => notify(await copyText(publicLink(slug)) ? 'Link copied' : 'Copy failed')}>Copy link</button>
-            <a className="btn btn-soft btn-small" href={`#/f/${slug}`} target="_blank" rel="noreferrer">Open preview</a>
-          </div>
+          <div className="qr-box"><QrPlaceholder value="random-link" size={168} /></div>
+          <p className="qr-url">#/f/••••-••••-••••</p>
+          <p className="sub small">A random link is generated when you publish — copy it from the Forms list. Students cannot guess it from the title.</p>
         </aside>
       </form>
     </div>
@@ -2392,21 +2441,37 @@ function PublicForm({ slug }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
     let alive = true;
     api.form(slug)
       .then((res) => { if (alive) setForm(res.form || res); })
-      .catch(() => {
+      .catch((err) => {
         if (!alive) return;
-        setDemo(true);
-        setForm(demoForms.find((f) => f.slug === slug) || demoForms[0]);
+        const sample = demoForms.find((f) => f.slug === slug);
+        if (sample && err.status !== 404) {
+          setDemo(true);
+          setForm(sample);
+        } else {
+          setNotFound(true);
+        }
       });
     return () => { alive = false; };
   }, [slug]);
 
   useEffect(() => { if (form) setAnonymous(form.anonymous !== false); }, [form]);
 
+  if (notFound) {
+    return (
+      <div className="boot-screen">
+        <Logo />
+        <h1 style={{ fontSize: 22 }}>This link is not valid</h1>
+        <p className="sub">The form link may have been changed. Please use the latest link or QR shared by your department.</p>
+        <a className="btn btn-primary" href="#/">See open forms</a>
+      </div>
+    );
+  }
   if (!form) {
     return (<div className="boot-screen"><Logo /><p>Loading form…</p></div>);
   }

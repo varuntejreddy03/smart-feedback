@@ -51,6 +51,26 @@ const FORM_SELECT = `
   SELECT f.*, COUNT(r.id) AS responses, AVG(r.rating) AS avgRating
     FROM forms f LEFT JOIN responses r ON r.form_id = f.id`;
 
+// Form links are random, never derived from the title, so students
+// cannot guess another form's link. e.g. #/f/k7x2-9p4m-q8zd
+const SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // no 0/o/1/l/i
+function randomSlug() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const chars = [...bytes].map((b) => SLUG_ALPHABET[b % SLUG_ALPHABET.length]);
+  return [chars.slice(0, 4), chars.slice(4, 8), chars.slice(8, 12)]
+    .map((g) => g.join("")).join("-");
+}
+async function uniqueRandomSlug(db) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const slug = randomSlug();
+    const clash = await db.prepare("SELECT id FROM forms WHERE slug = ?")
+      .bind(slug).first();
+    if (!clash) return slug;
+  }
+  throw new Error("Could not generate a unique form link");
+}
+
 async function readBody(request) {
   try { return await request.json(); } catch { return {}; }
 }
@@ -269,12 +289,7 @@ export async function onRequest(context) {
       const body = await readBody(request);
       const title = String(body.title || "").trim();
       if (!title) return err("Title is required");
-      let slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "form";
-      const clash = await db.prepare(
-        "SELECT COUNT(*) AS c FROM forms WHERE slug LIKE ?"
-      ).bind(slug + "%").first();
-      if (clash.c > 0) slug = `${slug}-${clash.c + 1}`;
+      const slug = await uniqueRandomSlug(db);
       const closesAt = body.closesAt ||
         new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
       const inserted = await db.prepare(`
@@ -299,6 +314,24 @@ export async function onRequest(context) {
         questions: cleaned.map((x, i) => ({ id: i + 1, ...x })) } }, 201);
     }
 
+    const regenMatch = path.match(/^\/api\/forms\/([^/]+)\/regenerate-link$/);
+    if (regenMatch && method === "POST") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const key = decodeURIComponent(regenMatch[1]);
+      const form = /^\d+$/.test(key)
+        ? await db.prepare("SELECT * FROM forms WHERE id = ?").bind(Number(key)).first()
+        : await db.prepare("SELECT * FROM forms WHERE slug = ?").bind(key).first();
+      if (!form) return err("Form not found", 404);
+      const slug = await uniqueRandomSlug(db);
+      await db.prepare("UPDATE forms SET slug = ? WHERE id = ?")
+        .bind(slug, form.id).run();
+      const updated = await db.prepare(
+        FORM_SELECT + " WHERE f.id = ? GROUP BY f.id"
+      ).bind(form.id).first();
+      return json({ ok: true, form: shapeForm(updated) });
+    }
+
     const duplicateMatch = path.match(/^\/api\/forms\/([^/]+)\/duplicate$/);
     if (duplicateMatch && method === "POST") {
       const user = await requireRole(env, request, ["admin", "faculty"]);
@@ -308,14 +341,7 @@ export async function onRequest(context) {
         ? await db.prepare("SELECT * FROM forms WHERE id = ?").bind(Number(key)).first()
         : await db.prepare("SELECT * FROM forms WHERE slug = ?").bind(key).first();
       if (!original) return err("Form not found", 404);
-      let slug = `${original.slug}-copy`;
-      for (let n = 2; ; n++) {
-        const clash = await db.prepare(
-          "SELECT id FROM forms WHERE slug = ?"
-        ).bind(slug).first();
-        if (!clash) break;
-        slug = `${original.slug}-copy-${n}`;
-      }
+      const slug = await uniqueRandomSlug(db);
       // Status 'Closed' so the copy does not go live accidentally.
       const inserted = await db.prepare(`
         INSERT INTO forms (slug, title, category, description, anonymous,

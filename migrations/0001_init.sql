@@ -85,11 +85,11 @@ INSERT INTO users (id, name, email, password_hash, salt, role) VALUES
    '0f1e2d3c4b5a69788796a5b4c3d2e1f0', 'faculty');
 
 INSERT INTO forms (id, slug, title, category, description, anonymous, status, closes_at, created_at) VALUES
-  (1, 'course-feedback', 'Course Feedback', 'Academics',
+  (1, '4cfn-xctb-42nv', 'Course Feedback', 'Academics',
    'Share your experience with teaching, syllabus coverage and faculty support.', 0, 'Open', '2027-01-15', '2026-12-10 09:00:00'),
-  (2, 'lab-facilities', 'Lab Facilities', 'Infrastructure',
+  (2, 'vyu7-cabv-hvfp', 'Lab Facilities', 'Infrastructure',
    'Tell us about lab systems, software, equipment and lab support.', 1, 'Open', '2027-01-15', '2026-12-10 09:05:00'),
-  (3, 'canteen-services', 'Canteen Services', 'Campus Life',
+  (3, '6ppr-yvs7-dtta', 'Canteen Services', 'Campus Life',
    'Rate canteen food quality, hygiene, pricing and service.', 1, 'Open', '2027-01-20', '2026-12-10 09:10:00');
 
 INSERT INTO questions (form_id, label, type, sort) VALUES

@@ -44,6 +44,8 @@ export const api = {
     }),
   duplicateForm: (id) =>
     request(`/api/forms/${encodeURIComponent(id)}/duplicate`, { method: 'POST' }),
+  regenerateLink: (id) =>
+    request(`/api/forms/${encodeURIComponent(id)}/regenerate-link`, { method: 'POST' }),
   form: (slug) => request(`/api/forms/${encodeURIComponent(slug)}`),
   submitResponse: (slug, payload) =>
     request(`/api/forms/${encodeURIComponent(slug)}/responses`, {

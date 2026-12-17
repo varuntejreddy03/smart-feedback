@@ -163,7 +163,8 @@ the frontend).
 | POST | `/api/auth/login` | Log in (sets httpOnly session cookie) | Public |
 | POST | `/api/auth/logout` | Log out | Logged in |
 | GET | `/api/auth/me` | Current user + role | Logged in |
-| POST | `/api/forms` | Create a feedback form | Admin |
+| POST | `/api/forms` | Create a feedback form (random link slug, e.g. `#/f/k7x2-9p4m-q8zd`) | Admin |
+| POST | `/api/forms/[id]/regenerate-link` | Replace a form's link with a new random slug (old link stops working) | Admin |
 | DELETE | `/api/forms/[id]` | Delete a form with its questions, responses and analysis | Admin |
 | GET | `/api/forms/[slug]` | Public form data for the QR/link page | Public |
 | POST | `/api/forms/[slug]/responses` | Submit ratings + comment → JS AI analysis → save to D1 | Public (rate-limited) |
