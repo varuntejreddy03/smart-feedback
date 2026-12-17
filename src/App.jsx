@@ -170,11 +170,11 @@ function Login({ onLogin }) {
 /* -------------------------------- shell -------------------------------- */
 
 const NAV = [
-  { id: 'dashboard', label: 'Overview' },
-  { id: 'forms', label: 'Forms' },
-  { id: 'feedback', label: 'Responses' },
-  { id: 'issues', label: 'Issues' },
-  { id: 'reports', label: 'Reports' },
+  { id: 'dashboard', label: 'Overview', icon: 'dashboard' },
+  { id: 'forms', label: 'Forms', icon: 'forms' },
+  { id: 'feedback', label: 'Responses', icon: 'feedback' },
+  { id: 'issues', label: 'Issues', icon: 'issues' },
+  { id: 'reports', label: 'Reports', icon: 'reports' },
 ];
 
 function Shell({ user, page, sub, demoAuth, onLogout }) {
@@ -234,12 +234,12 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
           ))}
         </nav>
         <div className="sp" />
-        {(demo || sampleData) && <span className="badge badge-demo" title="Showing sample data">Sample data</span>}
+        {(demo || sampleData) && <span className="badge badge-demo hide-mobile" title="Showing sample data">Sample data</span>}
         <a className="search-pill" href="#/feedback">
           <Icon name="search" size={15} /> Search responses
         </a>
-        <button className="btn btn-primary" onClick={() => navigate('forms/new')}>
-          New form
+        <button className="btn btn-primary bar-new" onClick={() => navigate('forms/new')}>
+          <Icon name="plus" size={16} /> New<span className="hide-mobile">&nbsp;form</span>
         </button>
         <button
           className="avatar-btn" onClick={onLogout}
@@ -289,7 +289,8 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
       <nav className="bottom-nav" aria-label="Main mobile">
         {NAV.map((item) => (
           <a key={item.id} href={`#/${item.id}`} className={page === item.id ? 'bottom-link active' : 'bottom-link'}>
-            {item.label}
+            <Icon name={item.icon} size={21} />
+            <span>{item.label}</span>
           </a>
         ))}
       </nav>
@@ -425,8 +426,8 @@ function Dashboard({ data, demo, onSample }) {
         sub={`${total.toLocaleString('en-IN')} responses · ${data.forms.length} forms${demo ? ' · sample data' : ''}`}
       >
         <div className="form-actions no-print">
-          <button className="btn btn-ghost" onClick={() => navigate('reports')}>Export</button>
-          <button className="btn btn-primary" onClick={() => navigate('forms/new')}>New form</button>
+          <button className="btn btn-ghost" onClick={() => navigate('reports')}>Export report</button>
+          <button className="btn btn-primary hide-mobile" onClick={() => navigate('forms/new')}>New form</button>
         </div>
       </PageHead>
 
@@ -925,7 +926,7 @@ function Explorer({ data, setData, demo, notify }) {
               <button
                 key={r.id} type="button"
                 className={`inbox-item${selected && r.id === selected.id ? ' selected' : ''}${r.spam ? ' row-spam' : ''}`}
-                onClick={() => setSelectedId(r.id)}
+                onClick={(e) => { setSelectedId(r.id); if (window.innerWidth < 760) setTimeout(() => document.querySelector('.inbox-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); }}
                 aria-current={selected && r.id === selected.id ? 'true' : undefined}
               >
                 <span className="tag-line" style={{ marginTop: 0 }}>
@@ -1082,7 +1083,7 @@ function IssueBoard({ data, setData, demo, notify }) {
               <button
                 key={issue.id} type="button"
                 className={`inbox-item${selected && issue.id === selected.id ? ' selected' : ''}`}
-                onClick={() => { setSelectedId(issue.id); setOwnerPick(''); }}
+                onClick={() => { setSelectedId(issue.id); setOwnerPick(''); if (window.innerWidth < 760) setTimeout(() => document.querySelector('.inbox-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); }}
               >
                 <span className="tag-line" style={{ marginTop: 0 }}>
                   <PriorityBadge priority={normPriority(issue.priority)} />
@@ -1276,16 +1277,16 @@ function Reports({ data, demo, notify }) {
                     <b>{f.form.title}</b>
                     <span className="report-cat">{f.form.category}</span>
                   </td>
-                  <td>{f.count.toLocaleString('en-IN')}</td>
-                  <td>
+                  <td data-label="Responses">{f.count.toLocaleString('en-IN')}</td>
+                  <td data-label="Avg rating">
                     <span className={`heat-cell ${f.count ? heatClass(f.avg, 3.5, 2.6) : 'heat-none'}`}>
                       {f.count ? `${f.avg.toFixed(1)} / 5` : '—'}
                     </span>
                   </td>
-                  <td>{f.positivePct === null ? '—' : `${f.positivePct}%`}</td>
-                  <td>{f.negativePct === null ? '—' : `${f.negativePct}%`}</td>
-                  <td>{f.openIssues}</td>
-                  <td><span className={cls}>{label}</span></td>
+                  <td data-label="Positive">{f.positivePct === null ? '—' : `${f.positivePct}%`}</td>
+                  <td data-label="Negative">{f.negativePct === null ? '—' : `${f.negativePct}%`}</td>
+                  <td data-label="Open issues">{f.openIssues}</td>
+                  <td data-label="Status"><span className={cls}>{label}</span></td>
                 </tr>
               );
             })}
