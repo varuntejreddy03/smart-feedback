@@ -22,13 +22,14 @@ function shapeResponse(r) {
     rating: r.rating, comment: r.comment, createdAt: r.createdAt,
     sentiment: r.sentiment, score: r.score, topic: r.topic,
     keywords, priority: r.priority, spam: !!r.spam,
+    answers: (() => { try { return JSON.parse(r.answers || "[]"); } catch { return []; } })(),
     status: r.status || "New",
   };
 }
 
 const RESPONSE_SELECT = `
   SELECT r.id, f.title AS formTitle, f.category, r.name, r.rating,
-         r.comment, r.created_at AS createdAt, a.sentiment, a.score,
+         r.comment, r.created_at AS createdAt, r.answers, a.sentiment, a.score,
          a.topic, a.keywords, a.priority, a.spam,
          CASE WHEN a.spam = 1 THEN 'Spam'
               WHEN a.sentiment = 'negative' THEN 'Needs Action'
@@ -55,6 +56,34 @@ async function readBody(request) {
 }
 
 const PRIORITIES = ["Low", "Medium", "High", "Urgent"];
+const QUESTION_TYPES = ["rating", "stars", "scale", "yesno", "choice", "multi", "dropdown", "short", "text"];
+let schemaReady = null;
+// Lazy migration: live D1 predates options/required/answers columns.
+function ensureSchema(db) {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      for (const sql of [
+        "ALTER TABLE questions ADD COLUMN options TEXT DEFAULT '[]'",
+        "ALTER TABLE questions ADD COLUMN required INTEGER DEFAULT 1",
+        "ALTER TABLE responses ADD COLUMN answers TEXT DEFAULT '[]'",
+      ]) { try { await db.prepare(sql).run(); } catch { /* column exists */ } }
+    })();
+  }
+  return schemaReady;
+}
+function cleanQuestion(q) {
+  const type = QUESTION_TYPES.includes(q && q.type) ? q.type : "text";
+  const options = ["choice", "multi", "dropdown"].includes(type) && Array.isArray(q.options)
+    ? q.options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean).slice(0, 12) : [];
+  return { label: String((q && q.label) || q || "").trim().slice(0, 200), type,
+           options, required: !(q && q.required === false) };
+}
+function shapeQuestion(q) {
+  let options = [];
+  try { options = JSON.parse(q.options || "[]"); } catch { options = []; }
+  return { id: q.id, label: q.label, type: q.type, options,
+           required: q.required === undefined || q.required === null ? true : !!q.required };
+}
 
 function randomSaltHex() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -80,6 +109,7 @@ export async function onRequest(context) {
 
   if (!env.DB) return err("D1 not bound", 503);
   const db = env.DB;
+  await ensureSchema(db);
 
   try {
     // --- auth ---
@@ -250,21 +280,23 @@ export async function onRequest(context) {
       const inserted = await db.prepare(`
         INSERT INTO forms (slug, title, category, description, anonymous,
                            status, closes_at)
-        VALUES (?, ?, ?, ?, ?, 'Open', ?) RETURNING *`
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`
       ).bind(slug, title, String(body.category || "General"),
         String(body.description || ""), body.anonymous ? 1 : 0,
-        closesAt).first();
+        body.status === "Closed" ? "Closed" : "Open", closesAt).first();
       const questions = Array.isArray(body.questions) && body.questions.length
         ? body.questions
         : [{ label: "How would you rate your experience?", type: "rating" },
            { label: "Tell us more", type: "text" }];
-      for (let i = 0; i < questions.length; i++) {
+      const cleaned = questions.map(cleanQuestion).filter((x) => x.label).slice(0, 30);
+      for (let i = 0; i < cleaned.length; i++) {
         await db.prepare(
-          "INSERT INTO questions (form_id, label, type, sort) VALUES (?, ?, ?, ?)"
-        ).bind(inserted.id, String(questions[i].label || questions[i]),
-          String(questions[i].type || "text"), i).run();
+          "INSERT INTO questions (form_id, label, type, sort, options, required) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(inserted.id, cleaned[i].label, cleaned[i].type, i,
+          JSON.stringify(cleaned[i].options), cleaned[i].required ? 1 : 0).run();
       }
-      return json({ form: shapeForm({ ...inserted, responses: 0, avgRating: 0 }) }, 201);
+      return json({ form: { ...shapeForm({ ...inserted, responses: 0, avgRating: 0 }),
+        questions: cleaned.map((x, i) => ({ id: i + 1, ...x })) } }, 201);
     }
 
     const duplicateMatch = path.match(/^\/api\/forms\/([^/]+)\/duplicate$/);
@@ -292,12 +324,13 @@ export async function onRequest(context) {
       ).bind(slug, `${original.title} (copy)`, original.category,
         original.description, original.anonymous, original.closes_at).first();
       const questions = (await db.prepare(
-        "SELECT label, type, sort FROM questions WHERE form_id = ? ORDER BY sort, id"
+        "SELECT label, type, sort, options, required FROM questions WHERE form_id = ? ORDER BY sort, id"
       ).bind(original.id).all()).results || [];
       for (const q of questions) {
         await db.prepare(
-          "INSERT INTO questions (form_id, label, type, sort) VALUES (?, ?, ?, ?)"
-        ).bind(inserted.id, q.label, q.type, q.sort).run();
+          "INSERT INTO questions (form_id, label, type, sort, options, required) VALUES (?, ?, ?, ?, ?, ?)"
+        ).bind(inserted.id, q.label, q.type, q.sort, q.options || "[]",
+          q.required === null || q.required === undefined ? 1 : q.required).run();
       }
       return json(
         { form: shapeForm({ ...inserted, responses: 0, avgRating: 0 }) }, 201);
@@ -377,9 +410,9 @@ export async function onRequest(context) {
       ).bind(decodeURIComponent(formMatch[1])).first();
       if (!form) return err("Form not found", 404);
       const questions = (await db.prepare(
-        "SELECT id, label, type FROM questions WHERE form_id = ? ORDER BY sort, id"
+        "SELECT id, label, type, options, required FROM questions WHERE form_id = ? ORDER BY sort, id"
       ).bind(form.id).all()).results || [];
-      return json({ form: { ...shapeForm(form), questions } });
+      return json({ form: { ...shapeForm(form), questions: questions.map(shapeQuestion) } });
     }
 
     const submitMatch = path.match(/^\/api\/forms\/([^/]+)\/responses$/);
@@ -389,17 +422,30 @@ export async function onRequest(context) {
       if (!form) return err("Form not found", 404);
       if (form.status !== "Open") return err("This form is closed", 403);
       const body = await readBody(request);
-      const rating = Math.round(Number(body.rating));
-      const comment = String(body.comment || "").trim();
-      if (!(rating >= 1 && rating <= 5)) return err("Rating must be 1-5");
-      if (!comment) return err("Comment is required");
+      const answers = Array.isArray(body.answers) ? body.answers.slice(0, 30).map((a) => ({
+        questionId: a.questionId ?? null, label: String(a.label || "").slice(0, 200),
+        type: QUESTION_TYPES.includes(a.type) ? a.type : "text",
+        value: Array.isArray(a.value) ? a.value.map((v) => String(v).slice(0, 120)).slice(0, 12)
+          : typeof a.value === "number" ? a.value : String(a.value ?? "").slice(0, 1000),
+      })) : [];
+      let rating = Math.round(Number(body.rating));
+      if (!(rating >= 1 && rating <= 5)) {
+        const scores = answers.map((a) =>
+          a.type === "scale" ? Math.max(1, Math.round(Number(a.value) / 2))
+          : ["rating", "stars"].includes(a.type) ? Number(a.value)
+          : a.type === "yesno" ? (a.value === "Yes" ? 5 : 2) : null).filter(Boolean);
+        rating = scores.length ? Math.round(scores.reduce((x, y) => x + y, 0) / scores.length) : 3;
+      }
+      const comment = String(body.comment || "").trim() ||
+        answers.map((a) => `${a.label} ${Array.isArray(a.value) ? a.value.join(", ") : a.value}`).join(". ").trim() ||
+        "No comment provided";
       const name = form.anonymous || !String(body.name || "").trim()
         ? "Anonymous" : String(body.name).trim();
 
       const analysis = analyzeComment(comment, rating);
       const resp = await db.prepare(
-        "INSERT INTO responses (form_id, name, rating, comment) VALUES (?, ?, ?, ?) RETURNING id"
-      ).bind(form.id, name, rating, comment).first();
+        "INSERT INTO responses (form_id, name, rating, comment, answers) VALUES (?, ?, ?, ?, ?) RETURNING id"
+      ).bind(form.id, name, rating, comment, JSON.stringify(answers)).first();
       await db.prepare(`
         INSERT INTO analysis (response_id, sentiment, score, topic, keywords,
                               priority, spam)

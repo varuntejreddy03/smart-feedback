@@ -957,31 +957,92 @@ function EditFormModal({ form, demo, notify, onClose, onSaved }) {
   );
 }
 
+const QUESTION_TYPES = [
+  { value: 'rating', label: 'Rating (5 options)', hint: 'Very good → Very poor' },
+  { value: 'stars', label: 'Star rating', hint: 'Tap 1–5 stars' },
+  { value: 'scale', label: 'Scale 0–10', hint: 'NPS-style score' },
+  { value: 'yesno', label: 'Yes / No', hint: 'Quick two-choice' },
+  { value: 'choice', label: 'Single choice', hint: 'Pick one option' },
+  { value: 'multi', label: 'Multiple choice', hint: 'Pick many options' },
+  { value: 'dropdown', label: 'Dropdown', hint: 'Pick from a list' },
+  { value: 'short', label: 'Short answer', hint: 'One line of text' },
+  { value: 'text', label: 'Long comment', hint: 'Paragraph answer' },
+];
+const OPTION_TYPES = ['choice', 'multi', 'dropdown'];
+const q = (label, type = 'rating', options = [], required = true) => ({ label, type, options, required });
+
+const FORM_TEMPLATES = [
+  { id: 'blank', name: 'Blank form', icon: '＋', category: 'General', title: '', description: '', questions: [q('How was your experience?'), q('What should we improve?', 'text')] },
+  { id: 'course', name: 'Course / Faculty', icon: '🎓', category: 'Academics', title: 'Course Feedback', description: 'Teaching quality, syllabus coverage and faculty support.',
+    questions: [q('How would you rate the teaching quality?'), q('Are concepts explained clearly in class?'), q('How is the pace of the syllabus?', 'choice', ['Too slow', 'Just right', 'Too fast']), q('Would you recommend this course to juniors?', 'yesno'), q('What should we improve in this course?', 'text')] },
+  { id: 'lab', name: 'Lab Facilities', icon: '💻', category: 'Laboratory', title: 'Lab Facilities Feedback', description: 'Lab systems, software, equipment and lab support.',
+    questions: [q('How would you rate the lab systems?'), q('Is the required software available and working?', 'yesno'), q('Which problems do you face?', 'multi', ['Slow systems', 'Software missing', 'WiFi issues', 'Damaged keyboard/mouse', 'Projector faulty', 'No issues']), q('Any lab issue we should fix first?', 'text')] },
+  { id: 'canteen', name: 'Canteen', icon: '🍽️', category: 'Canteen', title: 'Canteen Feedback', description: 'Food quality, hygiene, pricing and service.',
+    questions: [q('How would you rate the food quality?', 'stars'), q('How is the hygiene and seating?'), q('How are the prices?', 'choice', ['Affordable', 'Okay', 'Expensive']), q('What menu or service change do you want?', 'text')] },
+  { id: 'hostel', name: 'Hostel', icon: '🏠', category: 'Hostel', title: 'Hostel Feedback', description: 'Rooms, food, water, WiFi and warden support.',
+    questions: [q('How would you rate your room and cleanliness?'), q('How is the hostel food?', 'stars'), q('Which facilities need attention?', 'multi', ['Water', 'WiFi', 'Electricity', 'Bathrooms', 'Security', 'Mess food']), q('Anything else we should know?', 'text')] },
+  { id: 'library', name: 'Library', icon: '📚', category: 'Library', title: 'Library Feedback', description: 'Books, seating, timings and staff support.',
+    questions: [q('How would you rate book availability?'), q('Do you find a seat when you need one?', 'choice', ['Always', 'Sometimes', 'Rarely']), q('Which section do you use most?', 'dropdown', ['Textbooks', 'Reference', 'Journals', 'Digital / e-books', 'Reading hall']), q('What should the library improve?', 'text')] },
+  { id: 'transport', name: 'Transport / Bus', icon: '🚌', category: 'Transport', title: 'Transport Feedback', description: 'Bus timings, routes, cleanliness and driver behaviour.',
+    questions: [q('How would you rate bus punctuality?'), q('How clean and comfortable is the bus?', 'stars'), q('Your bus route', 'short', [], false), q('Any route or timing problem?', 'text')] },
+  { id: 'placement', name: 'Placement / Training', icon: '💼', category: 'Placement', title: 'Placement Training Feedback', description: 'Training sessions, mock interviews and placement support.',
+    questions: [q('How useful was the training?', 'scale'), q('Which sessions helped most?', 'multi', ['Aptitude', 'Coding', 'Communication', 'Mock interviews', 'Resume building']), q('Do you feel placement-ready?', 'yesno'), q('What training do you want next?', 'text')] },
+  { id: 'event', name: 'Event / Workshop', icon: '🎤', category: 'Events', title: 'Event Feedback', description: 'Tell us how the event or workshop went.',
+    questions: [q('Overall, how was the event?', 'stars'), q('How was the speaker / trainer?'), q('Would you attend a similar event again?', 'yesno'), q('One thing we should do better next time', 'text')] },
+  { id: 'college', name: 'Overall College', icon: '🏫', category: 'General', title: 'Overall College Feedback', description: 'Your complete college experience in one form.',
+    questions: [q('How likely are you to recommend this college?', 'scale'), q('Best part of the college?', 'choice', ['Faculty', 'Labs', 'Placements', 'Campus', 'Friends / clubs']), q('What needs the most improvement?', 'multi', ['Teaching', 'Labs & WiFi', 'Canteen', 'Hostel', 'Transport', 'Placements']), q('Anything else?', 'text')] },
+];
+
 function CreateForm({ demo, notify, onCancel, onCreated }) {
+  const [templateId, setTemplateId] = useState('lab');
   const [title, setTitle] = useState('Computer Lab Feedback');
   const [category, setCategory] = useState('Laboratory');
   const [description, setDescription] = useState('Lab systems, software and staff support during practicals.');
   const [anonymous, setAnonymous] = useState(true);
   const [closesAt, setClosesAt] = useState('');
-  const [questions, setQuestions] = useState([
-    { label: 'How is the lab system performance?', type: 'rating' },
-    { label: 'How helpful is the lab staff?', type: 'rating' },
-    { label: 'What should we improve?', type: 'text' },
-  ]);
+  const [publishLive, setPublishLive] = useState(true);
+  const [questions, setQuestions] = useState(FORM_TEMPLATES[2].questions.map((x) => ({ ...x, options: [...x.options] })));
   const [busy, setBusy] = useState(false);
-  const slug = slugify(title);
+  const slug = slugify(title || 'feedback-form');
+  const estSeconds = questions.length * 12 + 15;
+
+  const applyTemplate = (t) => {
+    setTemplateId(t.id);
+    setTitle(t.title); setCategory(t.category); setDescription(t.description);
+    setQuestions(t.questions.map((x) => ({ ...x, options: [...(x.options || [])] })));
+    notify(`${t.name} template applied — edit anything`);
+  };
+  const patchQ = (i, patch) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const moveQ = (i, dir) => setQuestions((qs) => {
+    const next = [...qs]; const j = i + dir;
+    if (j < 0 || j >= next.length) return qs;
+    [next[i], next[j]] = [next[j], next[i]]; return next;
+  });
+  const addQ = (type) => setQuestions((qs) => [...qs, q('', type, OPTION_TYPES.includes(type) ? ['Option 1', 'Option 2', 'Option 3'] : [])]);
+  const setClosePreset = (days) => {
+    if (!days) { setClosesAt(''); return; }
+    const d = new Date(Date.now() + days * 864e5);
+    setClosesAt(d.toISOString().slice(0, 10));
+  };
 
   const publish = async (e) => {
     e.preventDefault();
+    const clean = questions.filter((x) => x.label.trim()).map((x) => ({
+      label: x.label.trim(), type: x.type, required: x.required !== false,
+      options: OPTION_TYPES.includes(x.type) ? (x.options || []).map((o) => o.trim()).filter(Boolean).slice(0, 12) : [],
+    }));
+    if (!clean.length) { notify('Add at least one question'); return; }
+    const badChoice = clean.find((x) => OPTION_TYPES.includes(x.type) && x.options.length < 2);
+    if (badChoice) { notify(`“${badChoice.label}” needs at least 2 options`); return; }
     setBusy(true);
     const payload = {
       title: title.trim(), slug, category, description: description.trim(),
-      anonymous, closesAt: closesAt || null,
-      questions: questions.filter((q) => q.label.trim()),
+      anonymous, closesAt: closesAt || null, status: publishLive ? 'Open' : 'Closed',
+      questions: clean,
     };
     let form = {
-      id: Date.now(), ...payload, status: 'live', responses: 0, avgRating: 0,
-      questions: payload.questions.map((q, i) => ({ id: i + 1, ...q })),
+      id: Date.now(), ...payload, status: publishLive ? 'Open' : 'Closed', responses: 0, avgRating: 0,
+      questions: clean.map((x, i) => ({ id: i + 1, ...x })),
     };
     if (!demo) {
       try {
@@ -992,15 +1053,29 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
       }
     }
     setBusy(false);
-    notify('Form published');
+    notify(publishLive ? 'Form published' : 'Saved as draft (closed)');
     onCreated(form);
   };
 
   return (
     <div className="stack">
-      <PageHead title="Create form" sub="One question at a time for students. Takes about 1 minute.">
+      <PageHead title="Create form" sub="Start from a template or blank. One question at a time for students.">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>Back</button>
       </PageHead>
+
+      <section className="card pad">
+        <div className="panel-head"><strong>Start from a template</strong><span className="sub small">Tap one — everything stays editable</span></div>
+        <div className="template-grid">
+          {FORM_TEMPLATES.map((t) => (
+            <button key={t.id} type="button" className={templateId === t.id ? 'template-card sel' : 'template-card'} onClick={() => applyTemplate(t)}>
+              <span className="template-icon" aria-hidden="true">{t.icon}</span>
+              <b>{t.name}</b>
+              <small>{t.questions.length} questions · {t.category}</small>
+            </button>
+          ))}
+        </div>
+      </section>
+
       <form className="create-grid" onSubmit={publish}>
         <section className="card pad stack-form">
           <label className="field">
@@ -1011,15 +1086,18 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
             <label className="field">
               <span>Category</span>
               <select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {FORM_CATEGORIES.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
+                {FORM_CATEGORIES.map((c) => (<option key={c}>{c}</option>))}
               </select>
             </label>
             <label className="field">
               <span>Closes on (optional)</span>
               <input type="date" value={closesAt} onChange={(e) => setClosesAt(e.target.value)} />
             </label>
+          </div>
+          <div className="chip-row" aria-label="Close date presets">
+            {[['No close date', 0], ['7 days', 7], ['14 days', 14], ['30 days', 30], ['Semester (120d)', 120]].map(([label, days]) => (
+              <button key={label} type="button" className="chip-btn" onClick={() => setClosePreset(days)}>{label}</button>
+            ))}
           </div>
           <label className="field">
             <span>Description</span>
@@ -1028,78 +1106,96 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
 
           <div className="questions-editor">
             <div className="panel-head">
-              <strong>Questions</strong>
-              <button
-                type="button" className="btn btn-ghost btn-small"
-                onClick={() => setQuestions((qs) => [...qs, { label: '', type: 'rating' }])}
-              >
-                Add question
-              </button>
+              <strong>Questions ({questions.length})</strong>
+              <span className="sub small">about {Math.max(1, Math.round(estSeconds / 60))} min for students</span>
             </div>
-            {questions.map((q, i) => (
-              <div key={i} className="question-row">
-                <span className="rank rank-small">{i + 1}</span>
-                <input
-                  value={q.label} required placeholder="Question text"
-                  onChange={(e) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
-                />
-                <select
-                  value={q.type} aria-label="Question type"
-                  onChange={(e) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))}
-                >
-                  <option value="rating">Rating</option>
-                  <option value="text">Open comment</option>
-                </select>
-                <button
-                  type="button" className="icon-btn" aria-label="Remove question"
-                  disabled={questions.length <= 1}
-                  onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))}
-                >
-                  <Icon name="x" size={15} />
-                </button>
+            {questions.map((x, i) => (
+              <div key={i} className="question-card">
+                <div className="question-row">
+                  <span className="rank rank-small">{i + 1}</span>
+                  <input value={x.label} required placeholder="Question text"
+                    onChange={(e) => patchQ(i, { label: e.target.value })} />
+                  <select value={x.type} aria-label="Question type"
+                    onChange={(e) => patchQ(i, { type: e.target.value, options: OPTION_TYPES.includes(e.target.value) && !(x.options || []).length ? ['Option 1', 'Option 2', 'Option 3'] : x.options })}>
+                    {QUESTION_TYPES.map((t) => (<option key={t.value} value={t.value}>{t.label}</option>))}
+                  </select>
+                </div>
+                {OPTION_TYPES.includes(x.type) && (
+                  <label className="field options-field">
+                    <span>Options — one per line</span>
+                    <textarea rows={Math.min(6, Math.max(2, (x.options || []).length))}
+                      value={(x.options || []).join('\n')}
+                      onChange={(e) => patchQ(i, { options: e.target.value.split('\n') })}
+                      placeholder={'Option 1\nOption 2\nOption 3'} />
+                  </label>
+                )}
+                <div className="question-tools">
+                  <label className="req-toggle">
+                    <input type="checkbox" checked={x.required !== false}
+                      onChange={(e) => patchQ(i, { required: e.target.checked })} /> Required
+                  </label>
+                  <span className="sub small">{QUESTION_TYPES.find((t) => t.value === x.type)?.hint}</span>
+                  <span className="spacer" />
+                  <button type="button" className="icon-btn" aria-label="Move up" disabled={i === 0} onClick={() => moveQ(i, -1)}>↑</button>
+                  <button type="button" className="icon-btn" aria-label="Move down" disabled={i === questions.length - 1} onClick={() => moveQ(i, 1)}>↓</button>
+                  <button type="button" className="icon-btn" aria-label="Duplicate question"
+                    onClick={() => setQuestions((qs) => { const n = [...qs]; n.splice(i + 1, 0, { ...x, options: [...(x.options || [])] }); return n; })}>⧉</button>
+                  <button type="button" className="icon-btn" aria-label="Remove question" disabled={questions.length <= 1}
+                    onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))}>
+                    <Icon name="x" size={15} />
+                  </button>
+                </div>
               </div>
             ))}
+            <div className="add-q-row">
+              <span className="sub small">Add question:</span>
+              {QUESTION_TYPES.map((t) => (
+                <button key={t.value} type="button" className="chip-btn" onClick={() => addQ(t.value)}>＋ {t.label.split(' (')[0]}</button>
+              ))}
+            </div>
           </div>
 
           <label className="toggle-row">
-            <span>
-              <strong>Anonymous responses</strong>
-              <small>Do not store name or roll number</small>
-            </span>
-            <button
-              type="button" role="switch" aria-checked={anonymous}
-              className={anonymous ? 'switch on' : 'switch'}
-              onClick={() => setAnonymous((v) => !v)}
-            >
+            <span><strong>Anonymous responses</strong><small>Do not store name or roll number</small></span>
+            <button type="button" role="switch" aria-checked={anonymous}
+              className={anonymous ? 'switch on' : 'switch'} onClick={() => setAnonymous((v) => !v)}>
+              <span className="switch-knob" />
+            </button>
+          </label>
+          <label className="toggle-row">
+            <span><strong>{publishLive ? 'Publish live now' : 'Save as draft'}</strong>
+              <small>{publishLive ? 'Students can respond immediately' : 'Form stays closed until you reopen it'}</small></span>
+            <button type="button" role="switch" aria-checked={publishLive}
+              className={publishLive ? 'switch on' : 'switch'} onClick={() => setPublishLive((v) => !v)}>
               <span className="switch-knob" />
             </button>
           </label>
 
           <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
-            {busy ? 'Publishing…' : 'Publish form'}
+            {busy ? 'Saving…' : publishLive ? 'Publish form' : 'Save draft'}
           </button>
         </section>
 
         <aside className="card pad preview-panel">
+          <p className="sub small">STUDENT PREVIEW</p>
           <h3>{title || 'Your form title'}</h3>
-          <p className="sub small">
-            {questions.filter((q) => q.type === 'rating').length} rating questions ·{' '}
-            {questions.filter((q) => q.type === 'text').length} comment · about 1 minute
-          </p>
+          <p className="sub small">{description}</p>
+          <ol className="preview-questions">
+            {questions.filter((x) => x.label.trim()).map((x, i) => (
+              <li key={i}><b>{x.label}</b>{x.required === false ? ' (optional)' : ''}
+                <small>{QUESTION_TYPES.find((t) => t.value === x.type)?.label}
+                  {OPTION_TYPES.includes(x.type) ? `: ${(x.options || []).filter(Boolean).join(' · ')}` : ''}</small>
+              </li>
+            ))}
+          </ol>
+          <p className="sub small">{questions.length} questions · about {Math.max(1, Math.round(estSeconds / 60))} minute · {anonymous ? 'anonymous' : 'name shown'}</p>
           <div className="qr-box"><QrPlaceholder value={publicLink(slug)} size={168} /></div>
           <p className="qr-url">#/f/{slug}</p>
           <div className="form-actions center">
-            <button
-              type="button" className="btn btn-ghost btn-small"
-              onClick={async () => notify(await copyText(publicLink(slug)) ? 'Link copied' : 'Copy failed')}
-            >
-              Copy link
-            </button>
-            <a className="btn btn-soft btn-small" href={`#/f/${slug}`} target="_blank" rel="noreferrer">
-              Open preview
-            </a>
+            <button type="button" className="btn btn-ghost btn-small"
+              onClick={async () => notify(await copyText(publicLink(slug)) ? 'Link copied' : 'Copy failed')}>Copy link</button>
+            <a className="btn btn-soft btn-small" href={`#/f/${slug}`} target="_blank" rel="noreferrer">Open preview</a>
           </div>
-          <p className="sub small center">QR is a placeholder pattern until the backend QR is wired.</p>
         </aside>
       </form>
     </div>
@@ -2290,8 +2386,7 @@ function PublicForm({ slug }) {
   const [form, setForm] = useState(null);
   const [demo, setDemo] = useState(false);
   const [step, setStep] = useState(0);
-  const [ratings, setRatings] = useState({});
-  const [comment, setComment] = useState('');
+  const [answers, setAnswers] = useState({});
   const [name, setName] = useState('');
   const [anonymous, setAnonymous] = useState(true);
   const [result, setResult] = useState(null);
@@ -2310,42 +2405,53 @@ function PublicForm({ slug }) {
     return () => { alive = false; };
   }, [slug]);
 
-  useEffect(() => {
-    if (form) setAnonymous(form.anonymous !== false);
-  }, [form]);
+  useEffect(() => { if (form) setAnonymous(form.anonymous !== false); }, [form]);
 
   if (!form) {
-    return (
-      <div className="boot-screen">
-        <Logo />
-        <p>Loading form…</p>
-      </div>
-    );
+    return (<div className="boot-screen"><Logo /><p>Loading form…</p></div>);
   }
 
-  const questions = form.questions && form.questions.length
+  const questions = (form.questions && form.questions.length
     ? form.questions
-    : [
-        { id: 1, label: 'How was your experience?', type: 'rating' },
-        { id: 2, label: 'What should we improve?', type: 'text' },
-      ];
-  const ratingQuestions = questions.filter((q) => q.type === 'rating');
-  const textQuestions = questions.filter((q) => q.type !== 'rating');
-  // Steps: one per rating question, then one comment step.
-  const totalSteps = ratingQuestions.length + 1;
-  const isCommentStep = step >= ratingQuestions.length;
-  const current = ratingQuestions[step];
-  const rated = ratingQuestions.map((q) => ratings[q.id]).filter(Boolean);
-  const overall = rated.length ? Math.round(rated.reduce((a, b) => a + b, 0) / rated.length) : 0;
+    : [{ id: 1, label: 'How was your experience?', type: 'rating' },
+       { id: 2, label: 'What should we improve?', type: 'text' }]
+  ).map((x, i) => ({ ...x, id: x.id ?? i + 1, options: Array.isArray(x.options) ? x.options : [] }));
+  const totalSteps = questions.length;
+  const current = questions[Math.min(step, totalSteps - 1)];
+  const isLast = step >= totalSteps - 1;
+  const value = answers[current.id];
+  const hasValue = Array.isArray(value) ? value.length > 0 : value !== undefined && value !== '' && value !== null;
+  const canContinue = current.required === false || hasValue;
+
+  const setAnswer = (v) => { setAnswers((prev) => ({ ...prev, [current.id]: v })); setError(''); };
+  const toggleMulti = (opt) => {
+    const cur = Array.isArray(value) ? value : [];
+    setAnswer(cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt]);
+  };
+
+  const ratingOf = (x, v) => {
+    if (x.type === 'rating' || x.type === 'stars') return Number(v) || null;
+    if (x.type === 'scale') return Math.max(1, Math.round((Number(v) / 10) * 5)) || null;
+    if (x.type === 'yesno') return v === 'Yes' ? 5 : v === 'No' ? 2 : null;
+    return null;
+  };
+  const rated = questions.map((x) => ratingOf(x, answers[x.id])).filter(Boolean);
+  const overall = rated.length ? Math.round(rated.reduce((a, b) => a + b, 0) / rated.length) : 3;
 
   const submit = async () => {
-    if (!overall) { setError('Please pick an answer first.'); setStep(0); return; }
-    setError('');
-    setBusy(true);
+    if (!canContinue) { setError('Please answer this question first.'); return; }
+    setError(''); setBusy(true);
+    const answerList = questions.map((x) => ({
+      questionId: x.id, label: x.label, type: x.type, value: answers[x.id] ?? null,
+    })).filter((a) => a.value !== null && a.value !== '' && !(Array.isArray(a.value) && !a.value.length));
+    const textBits = answerList
+      .filter((a) => ['text', 'short', 'choice', 'multi', 'dropdown', 'yesno'].includes(a.type))
+      .map((a) => `${a.label} ${Array.isArray(a.value) ? a.value.join(', ') : a.value}`);
     const payload = {
       name: anonymous ? null : name.trim() || null,
       rating: overall,
-      comment: comment.trim(),
+      comment: textBits.join('. ').trim() || 'No comment provided',
+      answers: answerList,
     };
     try {
       if (demo) throw new Error('demo');
@@ -2353,56 +2459,33 @@ function PublicForm({ slug }) {
       setResult(res.analysis || analyzeLocal(payload.comment, overall));
     } catch {
       setResult(analyzeLocal(payload.comment, overall));
-    } finally {
-      setBusy(false);
-      window.scrollTo({ top: 0 });
-    }
+    } finally { setBusy(false); window.scrollTo({ top: 0 }); }
   };
 
-  const reset = () => {
-    setResult(null);
-    setRatings({});
-    setComment('');
-    setName('');
-    setStep(0);
-    setError('');
-  };
+  const reset = () => { setResult(null); setAnswers({}); setName(''); setStep(0); setError(''); };
 
   if (result) {
     return (
       <div className="public-page">
-        <header className="ph-bar">
-          <span className="back" aria-hidden="true">×</span>
-          <b>{form.title}</b>
-        </header>
+        <header className="ph-bar"><span className="back" aria-hidden="true">×</span><b>{form.title}</b></header>
         <main className="ph-main">
           <div className="seal-wrap" aria-hidden="true">
             <div className="seal">✓</div>
-            {Array.from({ length: 14 }, (_, i) => (
-              <i key={i} className="confetti" style={{ '--i': i }} />
-            ))}
+            {Array.from({ length: 14 }, (_, i) => (<i key={i} className="confetti" style={{ '--i': i }} />))}
           </div>
           <h1>Feedback sent</h1>
           <p className="sub">Thank you. The department can now see this in its list.</p>
           <div className="card pad" style={{ marginTop: 24 }}>
             <div className="fact"><span>Category</span><b>{result.topic || 'General'}</b></div>
-            <div className="fact">
-              <span>Sentiment</span>
-              <b>{result.spam ? 'Flagged for review' : (result.sentiment || '—').replace(/^./, (c) => c.toUpperCase())}</b>
-            </div>
-            <div className="fact">
-              <span>Priority</span>
-              <b>{(result.priority || '—').replace(/^./, (c) => c.toUpperCase())}</b>
-            </div>
+            <div className="fact"><span>Sentiment</span>
+              <b>{result.spam ? 'Flagged for review' : (result.sentiment || '—').replace(/^./, (c) => c.toUpperCase())}</b></div>
+            <div className="fact"><span>Priority</span>
+              <b>{(result.priority || '—').replace(/^./, (c) => c.toUpperCase())}</b></div>
             <div className="fact"><span>Your name</span><b>{anonymous ? 'Not attached' : (name.trim() || 'Not attached')}</b></div>
           </div>
-          <div className="note">
-            <b>What happens next?</b>
-            <p>Similar responses are grouped together, so repeated problems move up the list.</p>
-          </div>
-          {result.spam && (
-            <p className="form-error">This looked like spam, so it is flagged for review instead of being counted.</p>
-          )}
+          <div className="note"><b>What happens next?</b>
+            <p>Similar responses are grouped together, so repeated problems move up the list.</p></div>
+          {result.spam && <p className="form-error">This looked like spam, so it is flagged for review instead of being counted.</p>}
           <div className="bottom">
             <button className="btn btn-ghost btn-block btn-large" onClick={reset}>Done</button>
             <p className="anon"><a href="#/admin">Admin sign in</a></p>
@@ -2412,105 +2495,137 @@ function PublicForm({ slug }) {
     );
   }
 
+  const pickBtn = (label, selected, onClick) => (
+    <button key={label} type="button" role="radio" aria-checked={selected}
+      className={selected ? 'pick sel' : 'pick'} onClick={onClick}>
+      {label}{selected && <span className="tick" aria-hidden="true">✓</span>}
+    </button>
+  );
+
   return (
     <div className="public-page">
       <header className="ph-bar">
-        {step > 0 ? (
-          <button className="back" onClick={() => setStep(step - 1)} aria-label="Back">←</button>
-        ) : (
-          <span className="back" aria-hidden="true">←</span>
-        )}
+        {step > 0
+          ? <button className="back" onClick={() => setStep(step - 1)} aria-label="Back">←</button>
+          : <span className="back" aria-hidden="true">←</span>}
         <b>{form.title}</b>
         <span className="ph-step">Step {step + 1} of {totalSteps}</span>
       </header>
-
       <main className="ph-main">
         <div className="progress" aria-hidden="true">
-          {Array.from({ length: totalSteps }, (_, i) => (
-            <i key={i} className={i <= step ? 'on' : ''} />
-          ))}
+          {Array.from({ length: totalSteps }, (_, i) => (<i key={i} className={i <= step ? 'on' : ''} />))}
         </div>
-
         {String(form.status || '').toLowerCase() === 'closed' && step === 0 && (
           <p className="form-error" style={{ marginBottom: 16 }}>This form is closed. You can still preview it below.</p>
         )}
-
         <div className="step-anim" key={step}>
-        {!isCommentStep && current ? (
-          <>
-            <h1>{current.label}</h1>
-            <p className="sub">Pick the closest answer. You can add details at the end.</p>
+          <h1>{current.label}{current.required === false ? ' (optional)' : ''}</h1>
+          <p className="sub">
+            {current.type === 'multi' ? 'Pick all that apply.' :
+             current.type === 'text' ? 'In your own words. One clear sentence is enough.' :
+             current.type === 'short' ? 'Short answer, one line.' :
+             'Pick the closest answer.'}
+          </p>
+
+          {current.type === 'rating' && (
             <div role="radiogroup" aria-label={current.label}>
-              {RATING_OPTIONS.map((opt) => {
-                const selected = ratings[current.id] === opt.value;
+              {RATING_OPTIONS.map((opt) => pickBtn(opt.label, value === opt.value, () => setAnswer(opt.value)))}
+            </div>
+          )}
+          {current.type === 'stars' && (
+            <div className="star-row" role="radiogroup" aria-label={current.label}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} stars`}
+                  className={value >= n ? 'star-btn on' : 'star-btn'} onClick={() => setAnswer(n)}>★</button>
+              ))}
+              <span className="sub">{value ? `${value} / 5` : 'Tap a star'}</span>
+            </div>
+          )}
+          {current.type === 'scale' && (
+            <div>
+              <div className="scale-row" role="radiogroup" aria-label={current.label}>
+                {Array.from({ length: 11 }, (_, n) => (
+                  <button key={n} type="button" role="radio" aria-checked={value === n}
+                    className={value === n ? 'scale-btn sel' : 'scale-btn'} onClick={() => setAnswer(n)}>{n}</button>
+                ))}
+              </div>
+              <div className="scale-ends"><span>Not at all</span><span>Very likely</span></div>
+            </div>
+          )}
+          {current.type === 'yesno' && (
+            <div role="radiogroup" aria-label={current.label}>
+              {['Yes', 'No'].map((opt) => pickBtn(opt, value === opt, () => setAnswer(opt)))}
+            </div>
+          )}
+          {current.type === 'choice' && (
+            <div role="radiogroup" aria-label={current.label}>
+              {(current.options.length ? current.options : ['Option 1', 'Option 2']).map((opt) =>
+                pickBtn(opt, value === opt, () => setAnswer(opt)))}
+            </div>
+          )}
+          {current.type === 'multi' && (
+            <div>
+              {(current.options.length ? current.options : ['Option 1', 'Option 2']).map((opt) => {
+                const selected = Array.isArray(value) && value.includes(opt);
                 return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={selected ? 'pick sel' : 'pick'}
-                    onClick={() => setRatings((prev) => ({ ...prev, [current.id]: opt.value }))}
-                  >
-                    {opt.label}
-                    {selected && <span className="tick" aria-hidden="true">✓</span>}
+                  <button key={opt} type="button" aria-pressed={selected}
+                    className={selected ? 'pick sel' : 'pick'} onClick={() => toggleMulti(opt)}>
+                    {opt}{selected && <span className="tick" aria-hidden="true">✓</span>}
                   </button>
                 );
               })}
             </div>
-            <div className="note">
-              <b>Your name is not attached.</b>
-              <p>Faculty see the response and category, not who sent it.</p>
-            </div>
-            <div className="bottom">
-              <button
-                className="btn btn-primary btn-block btn-large"
-                disabled={!ratings[current.id]}
-                onClick={() => setStep(step + 1)}
-              >
-                Continue
-              </button>
-              <p className="anon">Anonymous · takes about 1 minute{demo ? ' · sample data' : ''}</p>
-            </div>
-          </>
-        ) : (
-          <>
-            <h1>{textQuestions[0]?.label || 'What should we improve?'}</h1>
-            <p className="sub">In your own words. One clear sentence is enough.</p>
-            <textarea
-              className="comment-input"
-              rows="4" value={comment} onChange={(e) => setComment(e.target.value)}
-              placeholder="e.g. Systems in row 3 are slow during practicals"
-              aria-label="Your comment"
-            />
-            <label className="toggle-row" style={{ marginTop: 18 }}>
-              <span>
-                <strong>Submit anonymously</strong>
-                <small>{anonymous ? 'No name or roll number is collected' : 'Your name will be shown with the feedback'}</small>
-              </span>
-              <button
-                type="button" role="switch" aria-checked={anonymous}
-                className={anonymous ? 'switch on' : 'switch'}
-                onClick={() => setAnonymous((v) => !v)}
-              >
-                <span className="switch-knob" />
-              </button>
+          )}
+          {current.type === 'dropdown' && (
+            <label className="field"><span>Choose one</span>
+              <select value={value || ''} onChange={(e) => setAnswer(e.target.value)}>
+                <option value="">Select…</option>
+                {(current.options.length ? current.options : ['Option 1', 'Option 2']).map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
             </label>
-            {!anonymous && (
-              <label className="field" style={{ marginTop: 14 }}>
-                <span>Your name</span>
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya S." />
+          )}
+          {current.type === 'short' && (
+            <label className="field"><span>Your answer</span>
+              <input value={value || ''} onChange={(e) => setAnswer(e.target.value)} placeholder="Type here" />
+            </label>
+          )}
+          {(current.type === 'text' || !['rating','stars','scale','yesno','choice','multi','dropdown','short'].includes(current.type)) && (
+            <textarea className="comment-input" rows="4" value={value || ''}
+              onChange={(e) => setAnswer(e.target.value)}
+              placeholder="Write your feedback here" aria-label={current.label} />
+          )}
+
+          {isLast && (
+            <>
+              <label className="toggle-row" style={{ marginTop: 18 }}>
+                <span><strong>Submit anonymously</strong>
+                  <small>{anonymous ? 'No name or roll number is collected' : 'Your name will be shown with the feedback'}</small></span>
+                <button type="button" role="switch" aria-checked={anonymous}
+                  className={anonymous ? 'switch on' : 'switch'} onClick={() => setAnonymous((v) => !v)}>
+                  <span className="switch-knob" />
+                </button>
               </label>
-            )}
-            {error && <p className="form-error" role="alert" style={{ marginTop: 14 }}>{error}</p>}
-            <div className="bottom">
-              <button className="btn btn-primary btn-block btn-large" disabled={busy} onClick={submit}>
+              {!anonymous && (
+                <label className="field" style={{ marginTop: 14 }}><span>Your name</span>
+                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya S." />
+                </label>
+              )}
+            </>
+          )}
+          {error && <p className="form-error" role="alert" style={{ marginTop: 14 }}>{error}</p>}
+          <div className="bottom">
+            {isLast ? (
+              <button className="btn btn-primary btn-block btn-large" disabled={busy || !canContinue} onClick={submit}>
                 {busy ? 'Sending…' : 'Send feedback'}
               </button>
-              <p className="anon">Anonymous · takes about 1 minute{demo ? ' · sample data' : ''}</p>
-            </div>
-          </>
-        )}
+            ) : (
+              <button className="btn btn-primary btn-block btn-large" disabled={!canContinue}
+                onClick={() => setStep(step + 1)}>Continue</button>
+            )}
+            <p className="anon">Anonymous · {totalSteps} questions{demo ? ' · sample data' : ''}</p>
+          </div>
         </div>
       </main>
     </div>
