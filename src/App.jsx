@@ -31,6 +31,27 @@ export function navigate(path) {
   window.location.hash = `#/${path}`;
 }
 
+/* Animated number — counts up once on mount, instant if reduced motion. */
+function CountUp({ value, decimals = 1 }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setShown(value);
+      return undefined;
+    }
+    let raf;
+    const start = performance.now();
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / 900);
+      setShown(value * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{shown.toFixed(decimals)}</>;
+}
+
 function publicLink(slug) {
   return `${window.location.origin}${window.location.pathname}#/f/${slug}`;
 }
@@ -122,7 +143,8 @@ function PublicHome() {
     <div className="login-page">
       <header className="bar"><Logo /><div className="sp" /><AdminIconLink /></header>
       <main className="login-main">
-        <h1>Share your feedback</h1>
+        <span className="hero-chip"><i className="live-dot" aria-hidden="true" /> Student feedback · about 1 minute</span>
+        <h1 className="hero-title">Share your <span className="hero-word">feedback</span></h1>
         <p className="sub">
           Pick a form below. It takes about a minute, and no login is needed.
         </p>
@@ -132,7 +154,7 @@ function PublicHome() {
               <span className="public-form-cat">{f.category}</span>
               <b>{f.title}</b>
               {f.description && <p>{f.description}</p>}
-              <span className="public-form-go">Start feedback →</span>
+              <span className="public-form-go">Start feedback <span className="go-arrow" aria-hidden="true">→</span></span>
             </a>
           ))}
         </div>
@@ -486,7 +508,7 @@ function Dashboard({ data, demo, onSample }) {
         <div className="summary-grid">
           <section className="card pad" aria-label="Overall rating">
             <h2 className="panel-title">Overall rating</h2>
-            <p className="overall-score">{overall.toFixed(1)}<span>/5</span></p>
+            <p className="overall-score"><CountUp value={overall} /><span>/5</span></p>
             <div
               className="stackbar" role="img"
               aria-label={`${counts.positive} positive, ${counts.neutral} neutral, ${counts.negative} negative`}
@@ -2354,7 +2376,12 @@ function PublicForm({ slug }) {
           <b>{form.title}</b>
         </header>
         <main className="ph-main">
-          <div className="seal" aria-hidden="true">✓</div>
+          <div className="seal-wrap" aria-hidden="true">
+            <div className="seal">✓</div>
+            {Array.from({ length: 14 }, (_, i) => (
+              <i key={i} className="confetti" style={{ '--i': i }} />
+            ))}
+          </div>
           <h1>Feedback sent</h1>
           <p className="sub">Thank you. The department can now see this in its list.</p>
           <div className="card pad" style={{ marginTop: 24 }}>
@@ -2408,6 +2435,7 @@ function PublicForm({ slug }) {
           <p className="form-error" style={{ marginBottom: 16 }}>This form is closed. You can still preview it below.</p>
         )}
 
+        <div className="step-anim" key={step}>
         {!isCommentStep && current ? (
           <>
             <h1>{current.label}</h1>
@@ -2483,6 +2511,7 @@ function PublicForm({ slug }) {
             </div>
           </>
         )}
+        </div>
       </main>
     </div>
   );
