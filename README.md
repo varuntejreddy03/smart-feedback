@@ -251,3 +251,6 @@ Telugu/Hindi feedback with translation before analysis · voice feedback
 (speech-to-text → sentiment) · negative-spike alerts (email/WhatsApp) ·
 department/semester comparison · swapping the lexicon analyser for an
 ML/LLM model behind the same interface · mobile app + push notifications.
+
+
+Live deployment: https://smart-feedback.pages.dev (Cloudflare Pages connected to this repository; D1 database `smart-feedback`, binding `DB`).
