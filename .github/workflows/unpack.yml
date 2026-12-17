@@ -1,23 +1,20 @@
-name: Unpack project
+name: Flatten project
 on:
-  push:
-    paths:
-      - smart-feedback-project.zip
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  unpack:
+  flatten:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack project contents
+      - name: Move project contents to repository root
         run: |
-          unzip -o smart-feedback-project.zip
-          rm smart-feedback-project.zip
-          find .github/workflows -type f ! -name unpack.yml -print -exec cat {} \; 2>/dev/null || true
+          shopt -s dotglob
+          mv smart-feedback/* .
+          rmdir smart-feedback
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A -- . ':!.github/workflows'
-          git commit -m "Upload smart-feedback project contents"
+          git commit -m "Move project contents to repository root"
           git push
