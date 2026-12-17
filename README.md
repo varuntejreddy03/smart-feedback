@@ -230,6 +230,16 @@ with error examples.
 See [docs/VIVA.md](docs/VIVA.md) for likely viva questions with answers
 and a 5-minute demo script.
 
+## Admin controls
+
+Sign in via the lock icon (top-right). Admins/faculty can: create, edit,
+close/reopen, duplicate and delete forms; moderate responses (priority,
+mark spam, delete); create/edit/assign/resolve/delete issues; export CSV
+and print reports. The Settings page (admin) adds user management
+(add faculty/admin, change role, remove user), change-password, data
+counts, CSV export and clear-spam. Destructive actions ask for
+confirmation; the last admin cannot be deleted or demoted.
+
 ## Screenshots
 
 > Placeholder — add final screenshots before submission/report.

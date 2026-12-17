@@ -37,6 +37,13 @@ export const api = {
     request('/api/forms', { method: 'POST', body: JSON.stringify(payload) }),
   deleteForm: (id) =>
     request(`/api/forms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  updateForm: (id, patch) =>
+    request(`/api/forms/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  duplicateForm: (id) =>
+    request(`/api/forms/${encodeURIComponent(id)}/duplicate`, { method: 'POST' }),
   form: (slug) => request(`/api/forms/${encodeURIComponent(slug)}`),
   submitResponse: (slug, payload) =>
     request(`/api/forms/${encodeURIComponent(slug)}/responses`, {
@@ -50,11 +57,38 @@ export const api = {
     const qs = params.toString();
     return request(`/api/responses${qs ? `?${qs}` : ''}`);
   },
+  updateResponse: (id, patch) =>
+    request(`/api/responses/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteResponse: (id) =>
+    request(`/api/responses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  clearSpam: () => request('/api/admin/clear-spam', { method: 'POST' }),
   issues: () => request('/api/issues'),
+  createIssue: (payload) =>
+    request('/api/issues', { method: 'POST', body: JSON.stringify(payload) }),
   updateIssue: (id, patch) =>
     request(`/api/issues/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(typeof patch === 'string' ? { status: patch } : patch),
+    }),
+  deleteIssue: (id) =>
+    request(`/api/issues/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  users: () => request('/api/users'),
+  createUser: (payload) =>
+    request('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (id, patch) =>
+    request(`/api/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteUser: (id) =>
+    request(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  changePassword: (currentPassword, newPassword) =>
+    request('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
     }),
   exportCsv: async () => {
     const controller = new AbortController();

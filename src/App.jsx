@@ -72,7 +72,7 @@ export default function App() {
     return <PublicHome />;
   }
 
-  const page = ['dashboard', 'forms', 'feedback', 'issues', 'reports'].includes(route.split('/')[0])
+  const page = ['dashboard', 'forms', 'feedback', 'issues', 'reports', 'settings'].includes(route.split('/')[0])
     ? route.split('/')[0]
     : 'dashboard';
 
@@ -206,6 +206,7 @@ const NAV = [
   { id: 'feedback', label: 'Responses', icon: 'feedback' },
   { id: 'issues', label: 'Issues', icon: 'issues' },
   { id: 'reports', label: 'Reports', icon: 'reports' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 function Shell({ user, page, sub, onLogout }) {
@@ -309,6 +310,12 @@ function Shell({ user, page, sub, onLogout }) {
                   {page === 'feedback' && <Explorer data={view} setData={setView} demo={isDemo} notify={notify} />}
                   {page === 'issues' && <IssueBoard data={view} setData={setView} demo={isDemo} notify={notify} />}
                   {page === 'reports' && <Reports data={view} demo={isDemo} notify={notify} />}
+                  {page === 'settings' && (
+                    <Settings
+                      user={user} data={view} setData={setView}
+                      demo={isDemo} notify={notify}
+                    />
+                  )}
                 </>
               );
             })()}
@@ -590,11 +597,78 @@ function slugify(text) {
   return text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'feedback-form';
 }
 
+const FORM_CATEGORIES = ['Academics', 'Laboratory', 'Canteen', 'Hostel', 'Events', 'Placement', 'Library', 'Transport', 'General'];
+const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
+// Real data uses 'Open'/'Closed'; demo data may use 'live'/'closed'.
+const formIsOpen = (form) => ['open', 'live'].includes(String(form?.status || '').toLowerCase());
+
 function Forms({ data, setData, demo, notify, startCreate }) {
   const [creating, setCreating] = useState(startCreate);
   const [qrForm, setQrForm] = useState(null);
   const [deleteForm, setDeleteForm] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [editForm, setEditForm] = useState(null);
+  const [busyFormId, setBusyFormId] = useState(null);
+
+  const replaceForm = (updated) => {
+    setData((prev) => ({
+      ...prev,
+      forms: prev.forms.map((f) => (f.id === updated.id
+        ? { ...f, ...updated, responses: updated.responses ?? f.responses, avgRating: updated.avgRating ?? f.avgRating }
+        : f)),
+    }));
+  };
+
+  const toggleStatus = async (form) => {
+    if (busyFormId !== null) return;
+    const next = formIsOpen(form) ? 'Closed' : 'Open';
+    setBusyFormId(form.id);
+    try {
+      if (demo) {
+        replaceForm({ ...form, status: next });
+      } else {
+        const res = await api.updateForm(form.id ?? form.slug, { status: next });
+        replaceForm({ ...form, ...(res.form || res), status: (res.form || res).status || next });
+      }
+      notify(next === 'Closed' ? `Closed “${form.title}”` : `Reopened “${form.title}”`);
+    } catch {
+      notify('Could not update form — try again');
+    } finally {
+      setBusyFormId(null);
+    }
+  };
+
+  const duplicate = async (form) => {
+    if (busyFormId !== null) return;
+    setBusyFormId(form.id);
+    try {
+      let copy;
+      if (demo) {
+        const taken = new Set(data.forms.map((f) => f.slug));
+        let slug = `${form.slug}-copy`;
+        let n = 2;
+        while (taken.has(slug)) { slug = `${form.slug}-copy-${n}`; n += 1; }
+        copy = {
+          ...form, id: Date.now(), slug, title: `${form.title} (copy)`,
+          status: 'Closed', responses: 0, avgRating: 0,
+        };
+      } else {
+        const res = await api.duplicateForm(form.id ?? form.slug);
+        copy = { responses: 0, avgRating: 0, ...(res.form || res) };
+      }
+      setData((prev) => {
+        const idx = prev.forms.findIndex((f) => f.id === form.id);
+        const forms = [...prev.forms];
+        forms.splice(idx < 0 ? 0 : idx + 1, 0, copy);
+        return { ...prev, forms };
+      });
+      notify(`Duplicated as “${copy.title}” (closed)`);
+    } catch {
+      notify('Could not duplicate form — try again');
+    } finally {
+      setBusyFormId(null);
+    }
+  };
 
   const confirmDelete = async () => {
     if (!deleteForm || deleting) return;
@@ -637,7 +711,7 @@ function Forms({ data, setData, demo, notify, startCreate }) {
     <div className="stack">
       <PageHead
         title="Forms"
-        sub={`${data.forms.filter((f) => f.status === 'live' || f.status === 'open').length} open · students answer by link or QR, no login needed`}
+        sub={`${data.forms.filter(formIsOpen).length} open · students answer by link or QR, no login needed`}
       >
         <button className="btn btn-primary" onClick={() => setCreating(true)}>Create form</button>
       </PageHead>
@@ -652,7 +726,9 @@ function Forms({ data, setData, demo, notify, startCreate }) {
                 <h3>{form.title}</h3>
                 <p>{form.description || 'Student feedback form.'}</p>
                 <div className="tag-line">
-                  <StatusBadge status={form.status} />
+                  <span className={formIsOpen(form) ? 'badge badge-positive' : 'badge badge-neutral'}>
+                    {formIsOpen(form) ? 'Open' : 'Closed'}
+                  </span>
                   <span className="badge badge-neutral">{form.category}</span>
                   {form.anonymous && <span className="badge badge-neutral">Anonymous</span>}
                 </div>
@@ -672,6 +748,23 @@ function Forms({ data, setData, demo, notify, startCreate }) {
                   <a className="btn btn-soft btn-small" href={`#/f/${form.slug}`} target="_blank" rel="noreferrer">
                     Open form
                   </a>
+                  <button className="btn btn-ghost btn-small" onClick={() => setEditForm(form)}>
+                    Edit
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-small"
+                    onClick={() => toggleStatus(form)}
+                    disabled={busyFormId === form.id}
+                  >
+                    {formIsOpen(form) ? 'Close' : 'Reopen'}
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-small"
+                    onClick={() => duplicate(form)}
+                    disabled={busyFormId === form.id}
+                  >
+                    Duplicate
+                  </button>
                   <button
                     className="btn btn-danger btn-small"
                     onClick={() => setDeleteForm(form)}
@@ -684,6 +777,16 @@ function Forms({ data, setData, demo, notify, startCreate }) {
             </div>
           ))}
         </section>
+      )}
+
+      {editForm && (
+        <EditFormModal
+          form={editForm}
+          demo={demo}
+          notify={notify}
+          onClose={() => setEditForm(null)}
+          onSaved={(updated) => { replaceForm(updated); setEditForm(null); }}
+        />
       )}
 
       {deleteForm && (
@@ -730,6 +833,104 @@ function Forms({ data, setData, demo, notify, startCreate }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function EditFormModal({ form, demo, notify, onClose, onSaved }) {
+  const [title, setTitle] = useState(form.title || '');
+  const [category, setCategory] = useState(form.category || 'General');
+  const [description, setDescription] = useState(form.description || '');
+  const [anonymous, setAnonymous] = useState(!!form.anonymous);
+  const [closesAt, setClosesAt] = useState(form.closesAt ? String(form.closesAt).slice(0, 10) : '');
+  const [status, setStatus] = useState(formIsOpen(form) ? 'Open' : 'Closed');
+  const [busy, setBusy] = useState(false);
+  const categories = FORM_CATEGORIES.includes(category)
+    ? FORM_CATEGORIES
+    : [category, ...FORM_CATEGORIES];
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const payload = {
+      title: title.trim(), category, description: description.trim(),
+      anonymous, closesAt: closesAt || null, status,
+    };
+    try {
+      if (demo) {
+        onSaved({ ...form, ...payload });
+      } else {
+        const res = await api.updateForm(form.id ?? form.slug, payload);
+        onSaved({ ...form, ...payload, ...(res.form || res) });
+      }
+      notify('Form updated');
+    } catch {
+      notify('Could not save form — try again');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <form
+        className="modal modal-left card" onSubmit={save}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-label={`Edit ${form.title}`}
+      >
+        <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label="Close">
+          <Icon name="x" size={18} />
+        </button>
+        <h3>Edit form</h3>
+        <label className="field">
+          <span>Form title</span>
+          <input value={title} onChange={(e) => setTitle(e.target.value)} required />
+        </label>
+        <div className="grid-2-tight">
+          <label className="field">
+            <span>Category</span>
+            <select value={category} onChange={(e) => setCategory(e.target.value)}>
+              {categories.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Status</span>
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option>Open</option>
+              <option>Closed</option>
+            </select>
+          </label>
+        </div>
+        <label className="field">
+          <span>Description</span>
+          <textarea rows="2" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Closes on (optional)</span>
+          <input type="date" value={closesAt} onChange={(e) => setClosesAt(e.target.value)} />
+        </label>
+        <label className="toggle-row">
+          <span>
+            <strong>Anonymous responses</strong>
+            <small>Do not store name or roll number</small>
+          </span>
+          <button
+            type="button" role="switch" aria-checked={anonymous}
+            className={anonymous ? 'switch on' : 'switch'}
+            onClick={() => setAnonymous((v) => !v)}
+          >
+            <span className="switch-knob" />
+          </button>
+        </label>
+        <div className="form-actions center">
+          <button type="button" className="btn btn-ghost btn-small" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -788,7 +989,7 @@ function CreateForm({ demo, notify, onCancel, onCreated }) {
             <label className="field">
               <span>Category</span>
               <select value={category} onChange={(e) => setCategory(e.target.value)}>
-                {['Academics', 'Laboratory', 'Canteen', 'Hostel', 'Events', 'Placement', 'Library', 'Transport', 'General'].map((c) => (
+                {FORM_CATEGORIES.map((c) => (
                   <option key={c}>{c}</option>
                 ))}
               </select>
@@ -898,6 +1099,8 @@ function Explorer({ data, setData, demo, notify }) {
   const [sentiment, setSentiment] = useState('');
   const [category, setCategory] = useState('');
   const [selectedId, setSelectedId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const categories = useMemo(
     () => [...new Set(data.responses.map((r) => r.category).filter(Boolean))],
@@ -946,6 +1149,38 @@ function Explorer({ data, setData, demo, notify }) {
     notify(message);
     if (!demo) {
       try { await api.updateIssue(matchingIssue.id, patch); } catch { notify('Saved locally — server update failed'); }
+    }
+  };
+
+  const patchResponse = async (patch, message) => {
+    if (!selected) return;
+    const id = selected.id;
+    setData((prev) => ({
+      ...prev,
+      responses: prev.responses.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+    notify(message);
+    if (!demo) {
+      try { await api.updateResponse(id, patch); } catch { notify('Saved locally — server update failed'); }
+    }
+  };
+
+  const confirmDeleteResponse = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      if (!demo) await api.deleteResponse(deleteTarget.id);
+      setData((prev) => ({
+        ...prev,
+        responses: prev.responses.filter((r) => r.id !== deleteTarget.id),
+      }));
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      notify('Response deleted');
+      setDeleteTarget(null);
+    } catch {
+      notify('Could not delete response — try again');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -1050,6 +1285,38 @@ function Explorer({ data, setData, demo, notify }) {
                 <button className="btn btn-ghost" onClick={replyDraft}>Reply</button>
               </div>
 
+              <div className="detail-controls">
+                <label className="inline-field">
+                  <span>Priority</span>
+                  <select
+                    className="inline-select"
+                    value={normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}
+                    onChange={(e) => patchResponse({ priority: e.target.value }, `Priority set to ${e.target.value}`)}
+                    aria-label="Response priority"
+                  >
+                    {!PRIORITY_OPTIONS.includes(normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())) && (
+                      <option>{normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}</option>
+                    )}
+                    {PRIORITY_OPTIONS.map((p) => <option key={p}>{p}</option>)}
+                  </select>
+                </label>
+                <button
+                  className="btn btn-ghost btn-small"
+                  onClick={() => patchResponse(
+                    { spam: !selected.spam },
+                    selected.spam ? 'Marked as not spam' : 'Marked as spam',
+                  )}
+                >
+                  {selected.spam ? 'Not spam' : 'Mark spam'}
+                </button>
+                <button
+                  className="btn btn-danger btn-small"
+                  onClick={() => setDeleteTarget(selected)}
+                >
+                  <Icon name="trash" size={15} /> Delete response
+                </button>
+              </div>
+
               {sameTopic.length > 0 && (
                 <>
                   <h3 className="panel-title" style={{ marginTop: 28 }}>Same issue, other students</h3>
@@ -1091,6 +1358,25 @@ function Explorer({ data, setData, demo, notify }) {
           )}
         </div>
       )}
+
+      {deleteTarget && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteTarget(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label="Delete response">
+            <h3>Delete this response?</h3>
+            <p className="sub">
+              “{deleteTarget.comment}” will be permanently deleted. This cannot be undone.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+                Cancel
+              </button>
+              <button className="btn btn-danger-solid btn-small" onClick={confirmDeleteResponse} disabled={deleting}>
+                <Icon name="trash" size={15} /> {deleting ? 'Deleting…' : 'Delete response'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1103,6 +1389,9 @@ function IssueBoard({ data, setData, demo, notify }) {
   const [filter, setFilter] = useState('open');
   const [selectedId, setSelectedId] = useState(null);
   const [ownerPick, setOwnerPick] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const counts = {
     open: data.issues.filter((i) => normStatus(i.status) === 'open').length,
@@ -1126,12 +1415,32 @@ function IssueBoard({ data, setData, demo, notify }) {
     }
   };
 
+  const confirmDeleteIssue = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      if (!demo) await api.deleteIssue(deleteTarget.id);
+      setData((prev) => ({
+        ...prev,
+        issues: prev.issues.filter((i) => i.id !== deleteTarget.id),
+      }));
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      notify('Issue deleted');
+      setDeleteTarget(null);
+    } catch {
+      notify('Could not delete issue — try again');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="stack">
       <PageHead
         title="Issues"
         sub={`${counts.open + counts.in_progress} still open · repeated complaints, grouped by topic`}
       >
+        <div className="form-actions">
         <div className="seg" role="group" aria-label="Issue status">
           {[['open', `Open · ${counts.open}`], ['in_progress', `In progress · ${counts.in_progress}`], ['resolved', `Resolved · ${counts.resolved}`]].map(([value, label]) => (
             <button
@@ -1142,6 +1451,10 @@ function IssueBoard({ data, setData, demo, notify }) {
               {label}
             </button>
           ))}
+        </div>
+        <button className="btn btn-primary" onClick={() => setCreating(true)}>
+          <Icon name="plus" size={16} /> New issue
+        </button>
         </div>
       </PageHead>
 
@@ -1224,7 +1537,19 @@ function IssueBoard({ data, setData, demo, notify }) {
           {selected && (
             <aside className="card pad inbox-ai" aria-label="Issue action panel">
               <h2 className="panel-title">Action</h2>
-              <div className="fact"><span>Priority</span><b>{normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}</b></div>
+              <label className="field">
+                <span>Priority</span>
+                <select
+                  value={normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}
+                  onChange={(e) => patchIssue(selected, { priority: e.target.value }, `Priority set to ${e.target.value}`)}
+                  aria-label="Issue priority"
+                >
+                  {!PRIORITY_OPTIONS.includes(normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())) && (
+                    <option>{normPriority(selected.priority).replace(/^./, (c) => c.toUpperCase())}</option>
+                  )}
+                  {PRIORITY_OPTIONS.map((p) => <option key={p}>{p}</option>)}
+                </select>
+              </label>
               <div className="fact"><span>Mentions</span><b>{selected.count}</b></div>
               <div className="fact"><span>Status</span><b>{normStatus(selected.status).replace('_', ' ')}</b></div>
               <div className="fact"><span>Owner</span><b>{selected.owner || 'Unassigned'}</b></div>
@@ -1242,12 +1567,500 @@ function IssueBoard({ data, setData, demo, notify }) {
               >
                 Assign
               </button>
+              <button
+                className="btn btn-danger btn-block" style={{ marginTop: 10 }}
+                onClick={() => setDeleteTarget(selected)}
+              >
+                <Icon name="trash" size={15} /> Delete issue
+              </button>
               <p className="sub small" style={{ marginTop: 14 }}>
                 Resolved issues appear in the report action list, so students
                 can see feedback leads to change.
               </p>
             </aside>
           )}
+        </div>
+      )}
+
+      {creating && (
+        <NewIssueModal
+          demo={demo}
+          notify={notify}
+          onClose={() => setCreating(false)}
+          onCreated={(issue) => {
+            setData((prev) => ({ ...prev, issues: [issue, ...prev.issues] }));
+            setCreating(false);
+            setFilter('open');
+            setSelectedId(issue.id);
+          }}
+        />
+      )}
+
+      {deleteTarget && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteTarget(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label="Delete issue">
+            <h3>Delete this issue?</h3>
+            <p className="sub">
+              “{deleteTarget.title}” will be permanently deleted. Student responses stay. This cannot be undone.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+                Cancel
+              </button>
+              <button className="btn btn-danger-solid btn-small" onClick={confirmDeleteIssue} disabled={deleting}>
+                <Icon name="trash" size={15} /> {deleting ? 'Deleting…' : 'Delete issue'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NewIssueModal({ demo, notify, onClose, onCreated }) {
+  const [title, setTitle] = useState('');
+  const [topic, setTopic] = useState('');
+  const [priority, setPriority] = useState('Medium');
+  const [owner, setOwner] = useState('Unassigned');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const payload = { title: title.trim(), topic: topic.trim(), priority, owner };
+    try {
+      let issue = { id: Date.now(), ...payload, status: 'open', count: 0 };
+      if (!demo) {
+        const res = await api.createIssue(payload);
+        issue = { count: 0, status: 'open', ...issue, ...(res.issue || res) };
+      }
+      notify('Issue created');
+      onCreated(issue);
+    } catch {
+      notify('Could not create issue — try again');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <form
+        className="modal modal-left card" onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-label="New issue"
+      >
+        <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label="Close">
+          <Icon name="x" size={18} />
+        </button>
+        <h3>New issue</h3>
+        <label className="field">
+          <span>Title</span>
+          <input
+            value={title} onChange={(e) => setTitle(e.target.value)} required
+            placeholder="e.g. Lab systems slow in row 3"
+          />
+        </label>
+        <label className="field">
+          <span>Topic</span>
+          <input
+            value={topic} onChange={(e) => setTopic(e.target.value)} required
+            placeholder="e.g. Lab systems"
+          />
+        </label>
+        <div className="grid-2-tight">
+          <label className="field">
+            <span>Priority</span>
+            <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+              {PRIORITY_OPTIONS.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span>Owner</span>
+            <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+              {OWNER_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="form-actions center">
+          <button type="button" className="btn btn-ghost btn-small" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+            {busy ? 'Creating…' : 'Create issue'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* -------------------------------- settings -------------------------------- */
+
+const ROLE_OPTIONS = ['admin', 'faculty'];
+
+function Settings({ user, data, setData, demo, notify }) {
+  const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
+  const spamCount = (data.responses || []).filter((r) => r.spam).length;
+
+  // change password
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwError, setPwError] = useState('');
+  const [pwDone, setPwDone] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+
+  // users
+  const [users, setUsers] = useState(null);
+  const [usersError, setUsersError] = useState('');
+  const [newUser, setNewUser] = useState({ name: '', email: '', password: '', role: 'faculty' });
+  const [addError, setAddError] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // data
+  const [exporting, setExporting] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  useEffect(() => {
+    if (demo || !isAdmin) return undefined;
+    let alive = true;
+    api.users()
+      .then((res) => { if (alive) setUsers(res.users || res || []); })
+      .catch(() => { if (alive) setUsersError('Could not load users — try again later.'); });
+    return () => { alive = false; };
+  }, [demo, isAdmin]);
+
+  const isSelf = (u) => (user?.id != null && u.id != null && String(u.id) === String(user.id))
+    || (!!user?.email && !!u.email && u.email.toLowerCase() === user.email.toLowerCase());
+
+  const changePassword = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    setPwDone('');
+    if (newPassword.length < 6) { setPwError('New password must be at least 6 characters.'); return; }
+    if (newPassword !== confirmPassword) { setPwError('New passwords do not match.'); return; }
+    setPwBusy(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwDone('Password changed.');
+      notify('Password changed');
+    } catch (err) {
+      setPwError(err.status === 401 || err.status === 403
+        ? 'Current password is wrong.'
+        : 'Could not change password — try again.');
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const addUser = async (e) => {
+    e.preventDefault();
+    setAddError('');
+    if (newUser.password.length < 6) { setAddError('Password must be at least 6 characters.'); return; }
+    setAddBusy(true);
+    try {
+      const res = await api.createUser({
+        name: newUser.name.trim(), email: newUser.email.trim(),
+        password: newUser.password, role: newUser.role,
+      });
+      const created = res.user || res;
+      if (created && created.id != null) {
+        setUsers((prev) => [...(prev || []), created]);
+      } else {
+        const list = await api.users();
+        setUsers(list.users || list || []);
+      }
+      setNewUser({ name: '', email: '', password: '', role: 'faculty' });
+      notify('User added');
+    } catch (err) {
+      setAddError(err.status === 409
+        ? 'A user with this email already exists.'
+        : 'Could not add user — try again.');
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  const changeRole = async (target, role) => {
+    const previous = target.role;
+    setUsers((prev) => (prev || []).map((u) => (u.id === target.id ? { ...u, role } : u)));
+    try {
+      await api.updateUser(target.id, { role });
+      notify(`${target.name || target.email} is now ${role}`);
+    } catch {
+      setUsers((prev) => (prev || []).map((u) => (u.id === target.id ? { ...u, role: previous } : u)));
+      notify('Could not change role — the last admin cannot be demoted');
+    }
+  };
+
+  const confirmDeleteUser = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deleteUser(deleteTarget.id);
+      setUsers((prev) => (prev || []).filter((u) => u.id !== deleteTarget.id));
+      notify('User deleted');
+      setDeleteTarget(null);
+    } catch {
+      notify('Could not delete user — try again');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      if (!demo) {
+        const blob = await api.exportCsv();
+        downloadBlob(blob, 'feedsmart-feedback.csv');
+        notify('CSV exported');
+        return;
+      }
+      throw new Error('demo');
+    } catch {
+      const header = 'id,form,category,name,rating,comment,sentiment,score,topic,priority,spam,created_at';
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = (data.responses || []).map((r) => [
+        r.id, r.formTitle, r.category, r.name, r.rating, r.comment,
+        r.sentiment, r.score, r.topic, r.priority, r.spam ? 'yes' : 'no', r.createdAt,
+      ].map(esc).join(','));
+      downloadBlob(new Blob([[header, ...lines].join('\n')], { type: 'text/csv' }), 'feedsmart-feedback.csv');
+      notify(demo ? 'CSV exported (sample data)' : 'CSV exported from loaded data');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const confirmClearSpam = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      const res = await api.clearSpam();
+      const deleted = typeof res?.deleted === 'number' ? res.deleted : spamCount;
+      setData((prev) => ({
+        ...prev,
+        responses: (prev.responses || []).filter((r) => !r.spam),
+      }));
+      notify(`Cleared ${deleted} spam response${deleted === 1 ? '' : 's'}`);
+      setClearOpen(false);
+    } catch {
+      notify('Could not clear spam — try again');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  return (
+    <div className="stack settings-wrap">
+      <PageHead title="Settings" sub="Your account, users and data" />
+
+      {demo && (
+        <div className="note">
+          <b>Sample data mode.</b>
+          <p>Settings need a live login — sign in with a real account to change your password, manage users or clear spam.</p>
+        </div>
+      )}
+
+      <section className="card pad" aria-label="My account">
+        <h2 className="panel-title">My account</h2>
+        <div className="fact"><span>Name</span><b>{user?.name || '—'}</b></div>
+        <div className="fact"><span>Email</span><b>{user?.email || '—'}</b></div>
+        <div className="fact"><span>Role</span><b>{user?.role || '—'}</b></div>
+
+        <form className="stack-form" style={{ marginTop: 18 }} onSubmit={changePassword}>
+          <h3>Change password</h3>
+          <label className="field">
+            <span>Current password</span>
+            <input
+              type="password" value={currentPassword} required disabled={demo}
+              autoComplete="current-password"
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </label>
+          <div className="grid-2-tight">
+            <label className="field">
+              <span>New password</span>
+              <input
+                type="password" value={newPassword} required disabled={demo}
+                autoComplete="new-password"
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Confirm new password</span>
+              <input
+                type="password" value={confirmPassword} required disabled={demo}
+                autoComplete="new-password"
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </label>
+          </div>
+          {pwError && <p className="form-error" role="alert">{pwError}</p>}
+          {pwDone && <p className="form-success" role="status">{pwDone}</p>}
+          <div className="form-actions">
+            <button className="btn btn-primary" type="submit" disabled={demo || pwBusy}>
+              {pwBusy ? 'Changing…' : 'Change password'}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="card pad" aria-label="Users">
+        <h2 className="panel-title">Users</h2>
+        {!isAdmin ? (
+          <p className="sub">Only admins can manage users. Ask an admin if someone needs access.</p>
+        ) : demo ? (
+          <p className="sub">User management needs a live login.</p>
+        ) : (
+          <>
+            {usersError && <p className="form-error" role="alert">{usersError}</p>}
+            {users === null && !usersError && <p className="sub">Loading users…</p>}
+            {users !== null && users.length === 0 && <p className="sub">No users yet.</p>}
+            {users !== null && users.map((u) => (
+              <div className="user-row" key={u.id ?? u.email}>
+                <div className="user-main">
+                  <b>{u.name || '—'}</b>
+                  {isSelf(u) && <span className="badge badge-neutral" style={{ marginLeft: 8 }}>You</span>}
+                  <p className="sub small">{u.email}</p>
+                </div>
+                <div className="form-actions user-actions">
+                  <select
+                    className="inline-select"
+                    value={u.role || 'faculty'}
+                    disabled={isSelf(u)}
+                    title={isSelf(u) ? 'You cannot change your own role' : undefined}
+                    onChange={(e) => changeRole(u, e.target.value)}
+                    aria-label={`Role for ${u.name || u.email}`}
+                  >
+                    {!ROLE_OPTIONS.includes(u.role) && u.role && <option value={u.role}>{u.role}</option>}
+                    {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                  {!isSelf(u) && (
+                    <button
+                      className="btn btn-danger btn-small"
+                      onClick={() => setDeleteTarget(u)}
+                      aria-label={`Delete ${u.name || u.email}`}
+                    >
+                      <Icon name="trash" size={15} /> Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            <form className="stack-form" style={{ marginTop: 20 }} onSubmit={addUser}>
+              <h3>Add user</h3>
+              <div className="grid-2-tight">
+                <label className="field">
+                  <span>Name</span>
+                  <input
+                    value={newUser.name} required
+                    onChange={(e) => setNewUser((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="e.g. Priya Sharma"
+                  />
+                </label>
+                <label className="field">
+                  <span>Email</span>
+                  <input
+                    type="email" value={newUser.email} required
+                    onChange={(e) => setNewUser((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="name@college.edu"
+                  />
+                </label>
+                <label className="field">
+                  <span>Password</span>
+                  <input
+                    type="password" value={newUser.password} required
+                    autoComplete="new-password"
+                    onChange={(e) => setNewUser((p) => ({ ...p, password: e.target.value }))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Role</span>
+                  <select
+                    value={newUser.role}
+                    onChange={(e) => setNewUser((p) => ({ ...p, role: e.target.value }))}
+                  >
+                    {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </label>
+              </div>
+              {addError && <p className="form-error" role="alert">{addError}</p>}
+              <div className="form-actions">
+                <button className="btn btn-primary" type="submit" disabled={addBusy}>
+                  {addBusy ? 'Adding…' : 'Add user'}
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+      </section>
+
+      <section className="card pad" aria-label="Data">
+        <h2 className="panel-title">Data</h2>
+        <div className="fact"><span>Forms</span><b>{(data.forms || []).length}</b></div>
+        <div className="fact"><span>Responses</span><b>{(data.responses || []).length}</b></div>
+        <div className="fact"><span>Issues</span><b>{(data.issues || []).length}</b></div>
+        <div className="fact"><span>Spam responses</span><b>{spamCount}</b></div>
+        <div className="form-actions" style={{ marginTop: 16 }}>
+          <button className="btn btn-ghost" onClick={exportCsv} disabled={exporting}>
+            <Icon name="download" size={16} /> {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
+          <button
+            className="btn btn-danger"
+            onClick={() => setClearOpen(true)}
+            disabled={demo || spamCount === 0}
+            title={demo ? 'Needs a live login' : undefined}
+          >
+            <Icon name="trash" size={15} /> Clear spam ({spamCount})
+          </button>
+        </div>
+      </section>
+
+      {deleteTarget && (
+        <div className="modal-backdrop" onClick={() => !deleting && setDeleteTarget(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label="Delete user">
+            <h3>Delete this user?</h3>
+            <p className="sub">
+              {deleteTarget.name || deleteTarget.email} ({deleteTarget.email}) will lose access immediately. This cannot be undone.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+                Cancel
+              </button>
+              <button className="btn btn-danger-solid btn-small" onClick={confirmDeleteUser} disabled={deleting}>
+                <Icon name="trash" size={15} /> {deleting ? 'Deleting…' : 'Delete user'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {clearOpen && (
+        <div className="modal-backdrop" onClick={() => !clearing && setClearOpen(false)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-label="Clear spam">
+            <h3>Clear spam?</h3>
+            <p className="sub">
+              {spamCount} spam response{spamCount === 1 ? '' : 's'} will be permanently deleted. This cannot be undone.
+            </p>
+            <div className="form-actions center">
+              <button className="btn btn-ghost btn-small" onClick={() => setClearOpen(false)} disabled={clearing}>
+                Cancel
+              </button>
+              <button className="btn btn-danger-solid btn-small" onClick={confirmClearSpam} disabled={clearing}>
+                <Icon name="trash" size={15} /> {clearing ? 'Clearing…' : `Clear ${spamCount} spam`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1591,7 +2404,7 @@ function PublicForm({ slug }) {
           ))}
         </div>
 
-        {form.status === 'closed' && step === 0 && (
+        {String(form.status || '').toLowerCase() === 'closed' && step === 0 && (
           <p className="form-error" style={{ marginBottom: 16 }}>This form is closed. You can still preview it below.</p>
         )}
 

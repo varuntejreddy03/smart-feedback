@@ -2,7 +2,7 @@
 // Bindings: env.DB = D1 database (see wrangler.toml).
 import { analyzeComment } from "../_lib/ai.js";
 import {
-  verifyPassword, getSessionUser, requireRole, parseCookies,
+  hashPassword, verifyPassword, getSessionUser, requireRole, parseCookies,
   sessionCookie, clearSessionCookie, SESSION_COOKIE, SESSION_MAX_AGE,
 } from "../_lib/auth.js";
 
@@ -52,6 +52,13 @@ const FORM_SELECT = `
 
 async function readBody(request) {
   try { return await request.json(); } catch { return {}; }
+}
+
+const PRIORITIES = ["Low", "Medium", "High", "Urgent"];
+
+function randomSaltHex() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export async function onRequest(context) {
@@ -109,6 +116,41 @@ export async function onRequest(context) {
       }
       return json({ ok: true }, 200,
         { "Set-Cookie": clearSessionCookie(request) });
+    }
+
+    if (path === "/api/auth/change-password" && method === "POST") {
+      const sessionUser = await getSessionUser(env, request);
+      if (!sessionUser) return err("Login required", 401);
+      const body = await readBody(request);
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      if (!currentPassword || !newPassword) {
+        return err("Current and new password required");
+      }
+      if (newPassword.length < 6) {
+        return err("New password must be at least 6 characters");
+      }
+      const user = await db.prepare(
+        "SELECT * FROM users WHERE id = ?"
+      ).bind(sessionUser.id).first();
+      if (!user || !(await verifyPassword(
+        currentPassword, user.salt, user.password_hash))) {
+        return err("Current password is incorrect", 401);
+      }
+      if (newPassword === currentPassword) {
+        return err("New password must be different from current password");
+      }
+      const salt = randomSaltHex();
+      const passwordHash = await hashPassword(newPassword, salt);
+      await db.prepare(
+        "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?"
+      ).bind(passwordHash, salt, user.id).run();
+      // Invalidate other sessions; keep the current token logged in.
+      const token = parseCookies(request)[SESSION_COOKIE];
+      await db.prepare(
+        "DELETE FROM sessions WHERE user_id = ? AND token != ?"
+      ).bind(user.id, token || "").run();
+      return json({ ok: true });
     }
 
     // --- dashboard ---
@@ -225,6 +267,42 @@ export async function onRequest(context) {
       return json({ form: shapeForm({ ...inserted, responses: 0, avgRating: 0 }) }, 201);
     }
 
+    const duplicateMatch = path.match(/^\/api\/forms\/([^/]+)\/duplicate$/);
+    if (duplicateMatch && method === "POST") {
+      const user = await requireRole(env, request, ["admin", "faculty"]);
+      if (!user) return err("Login required", 401);
+      const key = decodeURIComponent(duplicateMatch[1]);
+      const original = /^\d+$/.test(key)
+        ? await db.prepare("SELECT * FROM forms WHERE id = ?").bind(Number(key)).first()
+        : await db.prepare("SELECT * FROM forms WHERE slug = ?").bind(key).first();
+      if (!original) return err("Form not found", 404);
+      let slug = `${original.slug}-copy`;
+      for (let n = 2; ; n++) {
+        const clash = await db.prepare(
+          "SELECT id FROM forms WHERE slug = ?"
+        ).bind(slug).first();
+        if (!clash) break;
+        slug = `${original.slug}-copy-${n}`;
+      }
+      // Status 'Closed' so the copy does not go live accidentally.
+      const inserted = await db.prepare(`
+        INSERT INTO forms (slug, title, category, description, anonymous,
+                           status, closes_at)
+        VALUES (?, ?, ?, ?, ?, 'Closed', ?) RETURNING *`
+      ).bind(slug, `${original.title} (copy)`, original.category,
+        original.description, original.anonymous, original.closes_at).first();
+      const questions = (await db.prepare(
+        "SELECT label, type, sort FROM questions WHERE form_id = ? ORDER BY sort, id"
+      ).bind(original.id).all()).results || [];
+      for (const q of questions) {
+        await db.prepare(
+          "INSERT INTO questions (form_id, label, type, sort) VALUES (?, ?, ?, ?)"
+        ).bind(inserted.id, q.label, q.type, q.sort).run();
+      }
+      return json(
+        { form: shapeForm({ ...inserted, responses: 0, avgRating: 0 }) }, 201);
+    }
+
     const formMatch = path.match(/^\/api\/forms\/([^/]+)$/);
     if (formMatch && method === "DELETE") {
       const user = await requireRole(env, request, ["admin"]);
@@ -242,6 +320,56 @@ export async function onRequest(context) {
       await db.prepare("DELETE FROM questions WHERE form_id = ?").bind(form.id).run();
       await db.prepare("DELETE FROM forms WHERE id = ?").bind(form.id).run();
       return json({ ok: true, deleted: { id: form.id, slug: form.slug, title: form.title } });
+    }
+    if (formMatch && method === "PATCH") {
+      const user = await requireRole(env, request, ["admin", "faculty"]);
+      if (!user) return err("Login required", 401);
+      const body = await readBody(request);
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+      let title = null, category = null, description = null;
+      let anonymous = null, status = null;
+      if (has("title")) {
+        title = String(body.title || "").trim();
+        if (!title) return err("Title must not be empty");
+      }
+      if (has("category")) {
+        category = String(body.category || "").trim() || "General";
+      }
+      if (has("description")) description = String(body.description || "");
+      if (has("anonymous")) anonymous = body.anonymous ? 1 : 0;
+      if (has("status")) {
+        if (!["Open", "Closed"].includes(body.status)) {
+          return err("Status must be 'Open' or 'Closed'");
+        }
+        status = body.status;
+      }
+      const hasClosesAt = has("closesAt");
+      const closesAt = hasClosesAt && body.closesAt
+        ? String(body.closesAt) : null;
+      if (title === null && category === null && description === null &&
+          anonymous === null && status === null && !hasClosesAt) {
+        return err("Nothing to update");
+      }
+      const key = decodeURIComponent(formMatch[1]);
+      const existing = /^\d+$/.test(key)
+        ? await db.prepare("SELECT id FROM forms WHERE id = ?").bind(Number(key)).first()
+        : await db.prepare("SELECT id FROM forms WHERE slug = ?").bind(key).first();
+      if (!existing) return err("Form not found", 404);
+      await db.prepare(`
+        UPDATE forms SET
+          title = COALESCE(?, title),
+          category = COALESCE(?, category),
+          description = COALESCE(?, description),
+          anonymous = COALESCE(?, anonymous),
+          status = COALESCE(?, status),
+          closes_at = CASE WHEN ? THEN ? ELSE closes_at END
+         WHERE id = ?`
+      ).bind(title, category, description, anonymous, status,
+        hasClosesAt ? 1 : 0, closesAt, existing.id).run();
+      const form = await db.prepare(
+        FORM_SELECT + " WHERE f.id = ? GROUP BY f.id"
+      ).bind(existing.id).first();
+      return json({ ok: true, form: shapeForm(form) });
     }
     if (formMatch && method === "GET") {
       const form = await db.prepare(
@@ -326,6 +454,87 @@ export async function onRequest(context) {
       return json({ responses: rows.map(shapeResponse) });
     }
 
+    if (path === "/api/admin/clear-spam" && method === "POST") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const spamRows = (await db.prepare(
+        "SELECT DISTINCT response_id AS id FROM analysis WHERE spam = 1"
+      ).all()).results || [];
+      const ids = spamRows.map((r) => r.id);
+      if (ids.length) {
+        await db.prepare("DELETE FROM analysis WHERE spam = 1").run();
+        const placeholders = ids.map(() => "?").join(", ");
+        await db.prepare(
+          `DELETE FROM responses WHERE id IN (${placeholders})`
+        ).bind(...ids).run();
+      }
+      return json({ ok: true, deleted: ids.length });
+    }
+
+    const responseMatch = path.match(/^\/api\/responses\/(\d+)$/);
+    if (responseMatch && method === "PATCH") {
+      const user = await requireRole(env, request, ["admin", "faculty"]);
+      if (!user) return err("Login required", 401);
+      const body = await readBody(request);
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+      let spam = null, priority = null, topic = null;
+      if (has("spam")) {
+        if (typeof body.spam !== "boolean") return err("spam must be a boolean");
+        spam = body.spam ? 1 : 0;
+      }
+      if (has("priority")) {
+        if (!PRIORITIES.includes(body.priority)) {
+          return err("Priority must be Low, Medium, High or Urgent");
+        }
+        priority = body.priority;
+      }
+      if (has("topic")) {
+        topic = String(body.topic || "").trim();
+        if (!topic) return err("Topic must not be empty");
+      }
+      if (spam === null && priority === null && topic === null) {
+        return err("Nothing to update");
+      }
+      const id = Number(responseMatch[1]);
+      const response = await db.prepare(
+        "SELECT id FROM responses WHERE id = ?"
+      ).bind(id).first();
+      if (!response) return err("Response not found", 404);
+      const analysis = await db.prepare(
+        "SELECT id FROM analysis WHERE response_id = ?"
+      ).bind(id).first();
+      if (analysis) {
+        await db.prepare(`
+          UPDATE analysis SET
+            spam = COALESCE(?, spam),
+            priority = COALESCE(?, priority),
+            topic = COALESCE(?, topic)
+           WHERE response_id = ?`
+        ).bind(spam, priority, topic, id).run();
+      } else {
+        await db.prepare(`
+          INSERT INTO analysis (response_id, sentiment, score, topic,
+                                keywords, priority, spam)
+          VALUES (?, 'neutral', 0, ?, '[]', ?, ?)`
+        ).bind(id, topic || "General", priority || "Low", spam || 0).run();
+      }
+      return json({ ok: true });
+    }
+    if (responseMatch && method === "DELETE") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const id = Number(responseMatch[1]);
+      const response = await db.prepare(
+        "SELECT id FROM responses WHERE id = ?"
+      ).bind(id).first();
+      if (!response) return err("Response not found", 404);
+      await db.prepare(
+        "DELETE FROM analysis WHERE response_id = ?"
+      ).bind(id).run();
+      await db.prepare("DELETE FROM responses WHERE id = ?").bind(id).run();
+      return json({ ok: true });
+    }
+
     // --- issues ---
     if (path === "/api/issues" && method === "GET") {
       const issuesUser = await requireRole(env, request, ["admin", "faculty"]);
@@ -338,6 +547,27 @@ export async function onRequest(context) {
                   WHEN 'Medium' THEN 2 ELSE 3 END, created_at DESC`
       ).all()).results || [];
       return json({ issues: rows });
+    }
+
+    if (path === "/api/issues" && method === "POST") {
+      const user = await requireRole(env, request, ["admin", "faculty"]);
+      if (!user) return err("Login required", 401);
+      const body = await readBody(request);
+      const title = String(body.title || "").trim();
+      if (!title) return err("Title is required");
+      const priority = body.priority || "Medium";
+      if (!PRIORITIES.includes(priority)) {
+        return err("Priority must be Low, Medium, High or Urgent");
+      }
+      const topic = String(body.topic || "").trim() || "General";
+      const owner = String(body.owner || "").trim() || "Unassigned";
+      const issue = await db.prepare(`
+        INSERT INTO issues (title, topic, priority, status, owner, count)
+        VALUES (?, ?, ?, 'Open', ?, 1)
+        RETURNING id, title, topic, priority, status, owner, count,
+                  created_at AS createdAt`
+      ).bind(title, topic, priority, owner).first();
+      return json({ issue }, 201);
     }
 
     const issueMatch = path.match(/^\/api\/issues\/(\d+)$/);
@@ -354,17 +584,154 @@ export async function onRequest(context) {
       const status = body.status ? statusMap[body.status] : null;
       if (body.status && !status) return err("Invalid status");
       const owner = body.owner ? String(body.owner).slice(0, 80) : null;
-      if (!status && !owner) return err("Nothing to update");
+      let priority = null, title = null;
+      if (Object.prototype.hasOwnProperty.call(body, "priority")) {
+        if (!PRIORITIES.includes(body.priority)) {
+          return err("Priority must be Low, Medium, High or Urgent");
+        }
+        priority = body.priority;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "title")) {
+        title = String(body.title || "").trim();
+        if (!title) return err("Title must not be empty");
+      }
+      if (!status && !owner && !priority && !title) {
+        return err("Nothing to update");
+      }
       const updated = await db.prepare(`
         UPDATE issues SET
           status = COALESCE(?, status),
           owner = COALESCE(?, owner),
+          priority = COALESCE(?, priority),
+          title = COALESCE(?, title),
           updated_at = datetime('now')
          WHERE id = ? RETURNING id, title, topic, priority, status, owner,
                count, created_at AS createdAt`
-      ).bind(status, owner, Number(issueMatch[1])).first();
+      ).bind(status, owner, priority, title, Number(issueMatch[1])).first();
       if (!updated) return err("Issue not found", 404);
       return json({ ok: true, issue: updated });
+    }
+    if (issueMatch && method === "DELETE") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const deleted = await db.prepare(
+        "DELETE FROM issues WHERE id = ? RETURNING id"
+      ).bind(Number(issueMatch[1])).first();
+      if (!deleted) return err("Issue not found", 404);
+      return json({ ok: true });
+    }
+
+    // --- users (admin only) ---
+    if (path === "/api/users" && method === "GET") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const rows = (await db.prepare(
+        "SELECT id, name, email, role FROM users ORDER BY id"
+      ).all()).results || [];
+      return json({ users: rows });
+    }
+
+    if (path === "/api/users" && method === "POST") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const body = await readBody(request);
+      const name = String(body.name || "").trim();
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const role = body.role || "faculty";
+      if (!name) return err("Name is required");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return err("Valid email is required");
+      }
+      if (password.length < 6) {
+        return err("Password must be at least 6 characters");
+      }
+      if (!["admin", "faculty"].includes(role)) {
+        return err("Role must be 'admin' or 'faculty'");
+      }
+      const existing = await db.prepare(
+        "SELECT id FROM users WHERE email = ?"
+      ).bind(email).first();
+      if (existing) return err("A user with this email already exists", 409);
+      const salt = randomSaltHex();
+      const passwordHash = await hashPassword(password, salt);
+      let inserted;
+      try {
+        inserted = await db.prepare(`
+          INSERT INTO users (name, email, password_hash, salt, role)
+          VALUES (?, ?, ?, ?, ?) RETURNING id, name, email, role`
+        ).bind(name, email, passwordHash, salt, role).first();
+      } catch (e) {
+        if (e && /unique/i.test(e.message || "")) {
+          return err("A user with this email already exists", 409);
+        }
+        throw e;
+      }
+      return json({ user: inserted }, 201);
+    }
+
+    const userMatch = path.match(/^\/api\/users\/(\d+)$/);
+    if (userMatch && method === "PATCH") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const body = await readBody(request);
+      const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+      let name = null, role = null;
+      if (has("name")) {
+        name = String(body.name || "").trim();
+        if (!name) return err("Name must not be empty");
+      }
+      if (has("role")) {
+        if (!["admin", "faculty"].includes(body.role)) {
+          return err("Role must be 'admin' or 'faculty'");
+        }
+        role = body.role;
+      }
+      if (name === null && role === null) return err("Nothing to update");
+      const id = Number(userMatch[1]);
+      const target = await db.prepare(
+        "SELECT id, name, email, role FROM users WHERE id = ?"
+      ).bind(id).first();
+      if (!target) return err("User not found", 404);
+      if (role && role !== "admin" && target.role === "admin") {
+        if (id === user.id) return err("You cannot demote yourself");
+        const admins = await db.prepare(
+          "SELECT COUNT(*) AS c FROM users WHERE role = 'admin'"
+        ).first();
+        if (!admins || admins.c <= 1) {
+          return err("Cannot demote the last admin");
+        }
+      }
+      const updated = await db.prepare(`
+        UPDATE users SET
+          name = COALESCE(?, name),
+          role = COALESCE(?, role)
+         WHERE id = ? RETURNING id, name, email, role`
+      ).bind(name, role, id).first();
+      return json({ ok: true, user: updated });
+    }
+    if (userMatch && method === "DELETE") {
+      const user = await requireRole(env, request, ["admin"]);
+      if (!user) return err("Admin login required", 401);
+      const id = Number(userMatch[1]);
+      if (id === user.id) return err("You cannot delete yourself");
+      const target = await db.prepare(
+        "SELECT id, role FROM users WHERE id = ?"
+      ).bind(id).first();
+      if (!target) return err("User not found", 404);
+      if (target.role === "admin") {
+        const admins = await db.prepare(
+          "SELECT COUNT(*) AS c FROM users WHERE role = 'admin'"
+        ).first();
+        if (!admins || admins.c <= 1) {
+          return err("Cannot delete the last admin");
+        }
+      }
+      await db.prepare(
+        "DELETE FROM sessions WHERE user_id = ?"
+      ).bind(id).run();
+      await db.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
+      return json({ ok: true });
     }
 
     // --- CSV export (auth) ---

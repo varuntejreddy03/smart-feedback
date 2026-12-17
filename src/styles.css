@@ -769,3 +769,61 @@ input, select, textarea { font-size: 16px; } /* stops iOS focus zoom */
   .seal { width: 64px; height: 64px; font-size: 28px; margin: 20px 0 18px; }
   .toggle-row strong { font-size: 15.5px; }
 }
+
+/* ---------- v9 admin controls ---------- */
+
+.modal-left {
+  align-items: stretch; text-align: left; max-width: 520px;
+  gap: 14px; max-height: calc(100dvh - 36px); overflow-y: auto;
+}
+.modal-left h3 { font-family: var(--font-display); font-size: 19px; padding-right: 36px; }
+.modal-left .form-actions { margin-top: 4px; }
+
+.detail-controls {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hairline);
+}
+.inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink-soft); }
+.inline-select {
+  height: 36px; padding: 0 32px 0 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: #fff; font-size: 13.5px; font-weight: 600;
+  max-width: 100%;
+}
+.inline-select:disabled { opacity: 0.55; }
+
+.form-success {
+  background: var(--ok-bg); color: var(--ok-ink);
+  border-radius: 14px; padding: 11px 14px; font-size: 14px; font-weight: 500;
+}
+
+.settings-wrap { max-width: 780px; }
+.user-row {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 13px 0; border-top: 1px solid var(--hairline);
+}
+.user-row:first-of-type { border-top: 0; padding-top: 2px; }
+.user-main { flex: 1 1 180px; min-width: 0; }
+.user-main b { overflow-wrap: anywhere; }
+.user-main .sub { margin-top: 2px; overflow-wrap: anywhere; }
+.user-actions { margin-left: auto; }
+
+/* forms list: 7 actions wrap inside the meta column, never push the row wide */
+.row .meta { max-width: 430px; min-width: 0; }
+.title-row .form-actions .seg { flex: 0 1 auto; min-width: 0; }
+
+@media (max-width: 760px) {
+  .row .meta { max-width: none; }
+  .meta .form-actions .btn { flex: 1 1 30%; }
+  .title-row .form-actions .seg { flex: 1 1 100%; }
+  .bottom-link { min-width: 0; }
+  .bottom-link span {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .detail-controls .btn { flex: 1 1 40%; }
+  .inline-field { flex: 1 1 100%; justify-content: space-between; }
+  .inline-select { height: 40px; font-size: 14px; }
+  .user-actions { margin-left: 0; width: 100%; }
+  .user-actions .inline-select { flex: 1; }
+  .settings-wrap .form-actions .btn { flex: 1 1 40%; }
+  .modal-left { padding: 20px 16px; }
+}
