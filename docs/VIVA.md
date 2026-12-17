@@ -6,8 +6,8 @@ Pages Functions (`/api/*`), Cloudflare D1 (SQLite) database with binding
 `DB`, JavaScript sentiment analysis inside the Functions.** No Python, no
 Render, no separate server — one Cloudflare project on the free plan.
 
-Demo logins: admin `admin@college.edu` / `admin123`,
-faculty `faculty@college.edu` / `faculty123`.
+Demo logins: admin `<admin-email>` / `<admin-password>`,
+faculty `<faculty-email>` / `<faculty-password>`.
 Expected live URL: `https://smart-feedback.pages.dev` (placeholder — use
 the actual `*.pages.dev` URL assigned at deploy time).
 
@@ -204,7 +204,7 @@ place so charts are not empty. Keep a local fallback ready
 | Time | Do | Say |
 |---|---|---|
 | 0:00–0:30 | Show a spreadsheet-style pile of raw comments (or state it) | "Colleges collect feedback, but nobody reads 500 comments. The same complaint repeats every semester and good suggestions are lost. Our system collects, understands with AI, and tracks action." |
-| 0:30–1:30 | As admin (`admin@college.edu`), create/open "Lab Feedback" form; show questions, anonymous toggle, share link + **QR code** | "Admin creates a form in a minute — star questions, comment box, anonymous option — and shares it by link or QR. No student login needed." |
+| 0:30–1:30 | As admin (`<admin-email>`), create/open "Lab Feedback" form; show questions, anonymous toggle, share link + **QR code** | "Admin creates a form in a minute — star questions, comment box, anonymous option — and shares it by link or QR. No student login needed." |
 | 1:30–2:30 | Scan QR on phone; submit live: one negative (2 stars, "systems are slow"), one positive (5 stars, "faculty explains well, best workshop"). Invite a classmate to submit too | "Submission takes under a minute on mobile. Watch what the AI does with these two comments." |
 | 2:30–3:30 | Refresh dashboard: KPI cards, sentiment donut, trend, top issues, AI summary. Open feedback explorer and point at the AI badges (Negative/Lab/High vs Positive) | "Every comment is analysed in JavaScript inside the Cloudflare Function — sentiment, topic, priority, spam check — in the same request. Forty 'systems slow' comments become one top issue, not forty rows." |
 | 3:30–4:30 | Issue board: assign the lab issue, move Open → In Progress → Resolved; open **Actions Taken** page | "Issues are tracked with an owner, and resolved actions are shown back to students — that builds trust that feedback actually changes something." |

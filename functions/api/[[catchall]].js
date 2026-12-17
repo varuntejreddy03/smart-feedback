@@ -12,6 +12,14 @@ const json = (data, status = 200, extraHeaders = {}) =>
     headers: { "Content-Type": "application/json", ...extraHeaders },
   });
 const err = (message, status = 400) => json({ error: message }, status);
+// SHA-256 of the owner's private admin-link key. The key itself is never
+// committed; login is rejected without it, so the public site and the
+// public repo reveal no way into the admin area.
+const ADMIN_KEY_HASH = "0ceaf780274c4202c642293667501ef1638db4dcdbce9e8b315658ca9fde6268";
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
 function shapeResponse(r) {
@@ -77,7 +85,10 @@ export async function onRequest(context) {
   try {
     // --- auth ---
     if (path === "/api/auth/login" && method === "POST") {
-      const { email, password } = await readBody(request);
+      const { email, password, accessKey } = await readBody(request);
+      if (!accessKey || (await sha256Hex(String(accessKey))) !== ADMIN_KEY_HASH) {
+        return err("Invalid email or password", 401);
+      }
       if (!email || !password) return err("Email and password required");
       const user = await db.prepare(
         "SELECT * FROM users WHERE email = ?"
@@ -113,6 +124,8 @@ export async function onRequest(context) {
 
     // --- dashboard ---
     if (path === "/api/dashboard" && method === "GET") {
+      const dashUser = await requireRole(env, request, ["admin", "faculty"]);
+      if (!dashUser) return err("Login required", 401);
       const totals = await db.prepare(`
         SELECT COUNT(r.id) AS responses, AVG(r.rating) AS avgRating,
           SUM(CASE WHEN a.sentiment='positive' THEN 1 ELSE 0 END) AS pos,
@@ -173,7 +186,16 @@ export async function onRequest(context) {
     }
 
     // --- forms ---
+    if (path === "/api/public/forms" && method === "GET") {
+      const rows = (await db.prepare(
+        "SELECT slug, title, category, description, anonymous FROM forms WHERE status = 'Open' ORDER BY created_at DESC"
+      ).all()).results || [];
+      return json({ forms: rows.map((f) => ({ ...f, anonymous: !!f.anonymous })) });
+    }
+
     if (path === "/api/forms" && method === "GET") {
+      const formsUser = await requireRole(env, request, ["admin", "faculty"]);
+      if (!formsUser) return err("Login required", 401);
       const rows = (await db.prepare(
         FORM_SELECT + " GROUP BY f.id ORDER BY f.created_at DESC"
       ).all()).results || [];
@@ -300,6 +322,8 @@ export async function onRequest(context) {
 
     // --- issues ---
     if (path === "/api/issues" && method === "GET") {
+      const issuesUser = await requireRole(env, request, ["admin", "faculty"]);
+      if (!issuesUser) return err("Login required", 401);
       const rows = (await db.prepare(`
         SELECT id, title, topic, priority, status, owner, count,
                created_at AS createdAt

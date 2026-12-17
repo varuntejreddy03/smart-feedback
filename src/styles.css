@@ -302,6 +302,18 @@ textarea { resize: vertical; }
 .login-card {
   padding: 22px; display: flex; flex-direction: column; gap: 16px; margin-top: 8px;
 }
+.public-forms { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.public-form-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 18px;
+  text-decoration: none; color: var(--ink);
+}
+.public-form-card b { font-family: var(--font-display); font-size: 19px; }
+.public-form-card p { color: var(--muted); font-size: 14px; }
+.public-form-cat {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--cta);
+}
+.public-form-go { margin-top: 8px; font-weight: 700; color: var(--cta); font-size: 14px; }
 .anon { text-align: center; font-size: 13px; color: var(--muted); margin-top: 12px; }
 
 /* ---------- forms ---------- */

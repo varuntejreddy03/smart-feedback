@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import {
-  DEMO_USER, demoDashboard, demoForms, demoIssues, demoResponses, analyzeLocal,
+  demoDashboard, demoForms, demoIssues, demoResponses, analyzeLocal,
 } from './demo.js';
 import {
   Icon, Logo, SentimentBadge, PriorityBadge, StatusBadge,
@@ -15,10 +15,10 @@ import {
    no KPI symmetry, no donut, no invented stats. */
 
 function useHashRoute() {
-  const [hash, setHash] = useState(() => window.location.hash || '#/dashboard');
+  const [hash, setHash] = useState(() => window.location.hash || '#/');
   useEffect(() => {
     const onChange = () => {
-      setHash(window.location.hash || '#/dashboard');
+      setHash(window.location.hash || '#/');
       window.scrollTo({ top: 0 });
     };
     window.addEventListener('hashchange', onChange);
@@ -39,7 +39,6 @@ export default function App() {
   const route = useHashRoute();
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [demoAuth, setDemoAuth] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -54,7 +53,10 @@ export default function App() {
     return <PublicForm slug={decodeURIComponent(route.slice(2)) || 'course-feedback'} />;
   }
 
-  if (!authChecked) {
+  const adminKey = route.startsWith('admin/')
+    ? decodeURIComponent(route.slice('admin/'.length)) : null;
+
+  if (!authChecked && adminKey) {
     return (
       <div className="boot-screen">
         <Logo />
@@ -64,11 +66,12 @@ export default function App() {
   }
 
   if (!user) {
-    return (
-      <Login
-        onLogin={(u, isDemo) => { setUser(u); setDemoAuth(isDemo); navigate('dashboard'); }}
-      />
-    );
+    // Admin sign-in exists only on the owner's private link.
+    // Every public route is the student home — no login shown anywhere.
+    if (adminKey) {
+      return <Login accessKey={adminKey} onLogin={(u) => { setUser(u); navigate('dashboard'); }} />;
+    }
+    return <PublicHome />;
   }
 
   const page = ['dashboard', 'forms', 'feedback', 'issues', 'reports'].includes(route.split('/')[0])
@@ -80,22 +83,61 @@ export default function App() {
       user={user}
       page={page}
       sub={route.split('/')[1] || ''}
-      demoAuth={demoAuth}
       onLogout={async () => {
-        try { await api.logout(); } catch { /* demo session */ }
+        try { await api.logout(); } catch { /* already signed out */ }
         setUser(null);
-        setDemoAuth(false);
-        navigate('dashboard');
+        navigate('');
       }}
     />
   );
 }
 
+/* ----------------------------- public home ----------------------------- */
+
+const FALLBACK_FORMS = [
+  { slug: 'course-feedback', title: 'Course Feedback', category: 'Academics', description: 'Share your experience with teaching, syllabus coverage and faculty support.' },
+  { slug: 'lab-facilities', title: 'Lab Facilities', category: 'Infrastructure', description: 'Tell us about lab systems, software, equipment and lab support.' },
+  { slug: 'canteen-services', title: 'Canteen Services', category: 'Campus Life', description: 'Rate canteen food quality, hygiene, pricing and service.' },
+];
+
+function PublicHome() {
+  const [forms, setForms] = useState(FALLBACK_FORMS);
+  useEffect(() => {
+    let alive = true;
+    api.publicForms()
+      .then((d) => { if (alive && d && Array.isArray(d.forms) && d.forms.length) setForms(d.forms); })
+      .catch(() => { /* keep fallback list */ });
+    return () => { alive = false; };
+  }, []);
+  return (
+    <div className="login-page">
+      <header className="bar"><Logo /></header>
+      <main className="login-main">
+        <h1>Share your feedback</h1>
+        <p className="sub">
+          Pick a form below. It takes about a minute, and no login is needed.
+        </p>
+        <div className="public-forms">
+          {forms.map((f) => (
+            <a key={f.slug} className="card public-form-card" href={`#/f/${f.slug}`}>
+              <span className="public-form-cat">{f.category}</span>
+              <b>{f.title}</b>
+              {f.description && <p>{f.description}</p>}
+              <span className="public-form-go">Start feedback →</span>
+            </a>
+          ))}
+        </div>
+        <p className="anon">Anonymous where the form says so · about 1 minute</p>
+      </main>
+    </div>
+  );
+}
+
 /* -------------------------------- login -------------------------------- */
 
-function Login({ onLogin }) {
-  const [email, setEmail] = useState('admin@college.edu');
-  const [password, setPassword] = useState('admin123');
+function Login({ onLogin, accessKey }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -104,17 +146,13 @@ function Login({ onLogin }) {
     setBusy(true);
     setError('');
     try {
-      const data = await api.login(email.trim(), password);
+      const data = await api.login(email.trim(), password, accessKey);
       if (!data || !data.user) throw new Error('API offline');
-      onLogin(data.user, false);
+      onLogin(data.user);
     } catch (err) {
-      if (email.trim().toLowerCase() === 'admin@college.edu' && password === 'admin123') {
-        onLogin(DEMO_USER, true);
-      } else if (err.status === 401 || err.status === 403) {
-        setError('Wrong email or password. Try the demo login below.');
-      } else {
-        setError('Could not reach the server. Use the demo login below to preview.');
-      }
+      setError(err.status === 401 || err.status === 403
+        ? 'Wrong email or password.'
+        : 'Could not reach the server. Try again.');
     } finally {
       setBusy(false);
     }
@@ -122,25 +160,15 @@ function Login({ onLogin }) {
 
   return (
     <div className="login-page">
-      <header className="bar">
-        <Logo />
-        <div className="sp" />
-        <a className="btn btn-ghost" href="#/f/course-feedback">Student form</a>
-      </header>
+      <header className="bar"><Logo /></header>
       <main className="login-main">
-        <h1>What needs fixing first?</h1>
-        <p className="sub">
-          Students answer by link or QR, without logging in. Repeated problems
-          are grouped and ranked here, so the department knows what to fix first.
-        </p>
         <form className="card login-card" onSubmit={submit}>
           <h2>Sign in</h2>
-          <p className="sub">For IQAC / admin staff.</p>
           <label className="field">
             <span>Email</span>
             <input
               type="email" value={email} required autoComplete="email"
-              onChange={(e) => setEmail(e.target.value)} placeholder="admin@college.edu"
+              onChange={(e) => setEmail(e.target.value)} placeholder="Your email"
             />
           </label>
           <label className="field">
@@ -154,14 +182,8 @@ function Login({ onLogin }) {
           <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
-          <div className="note">
-            <b>Demo login</b>
-            <p>admin@college.edu · admin123</p>
-          </div>
         </form>
-        <p className="anon">
-          Student? <a href="#/f/course-feedback">Open the course feedback form</a>
-        </p>
+        <p className="anon"><a href="#/">Back to student feedback</a></p>
       </main>
     </div>
   );
@@ -177,9 +199,9 @@ const NAV = [
   { id: 'reports', label: 'Reports', icon: 'reports' },
 ];
 
-function Shell({ user, page, sub, demoAuth, onLogout }) {
+function Shell({ user, page, sub, onLogout }) {
   const [data, setData] = useState(null);
-  const [demo, setDemo] = useState(demoAuth);
+  const [demo, setDemo] = useState(false);
   const [sampleData, setSampleData] = useState(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(null);
@@ -193,9 +215,8 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      let fellBack = demoAuth;
+      let fellBack = false;
       const attempt = async (fn, fallback) => {
-        if (demoAuth) return fallback;
         try { return await fn(); } catch { fellBack = true; return fallback; }
       };
       const [dashboard, formsRes, responsesRes, issuesRes] = await Promise.all([
@@ -215,7 +236,7 @@ function Shell({ user, page, sub, demoAuth, onLogout }) {
     };
     load();
     return () => { alive = false; };
-  }, [demoAuth]);
+  }, []);
 
   return (
     <div className="shell">

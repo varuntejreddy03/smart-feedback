@@ -184,7 +184,7 @@ Run this once before the actual demo, on a phone, on mobile data (not
 just your laptop):
 
 1. Open `https://smart-feedback.pages.dev/` and log in as admin:
-   `admin@college.edu` / `admin123`.
+   `<admin-email>` / `<admin-password>`.
 2. Create (or open the seeded) feedback form, e.g. "Lab Feedback", and
    open its share panel — copy the link and show the **QR code**.
 3. Scan the QR code with a phone. The public form must open **without
@@ -197,7 +197,7 @@ just your laptop):
 6. Move the lab issue **Open → In Progress → Resolved** on the issue
    board and confirm it appears on the **Actions Taken** page.
 7. Export the report (CSV) from Reports to confirm downloads work.
-8. Log in as faculty (`faculty@college.edu` / `faculty123`) and confirm
+8. Log in as faculty (`<faculty-email>` / `<faculty-password>`) and confirm
    only that department's feedback is visible.
 
 If all eight steps pass on the live `*.pages.dev` URL, you are demo-ready.
@@ -260,8 +260,8 @@ Cloudflare's pricing page before submission, as limits can change):
 
 ### Login fails with the demo accounts
 
-- Use the exact seeded credentials: `admin@college.edu` / `admin123`
-  (admin) or `faculty@college.edu` / `faculty123` (faculty) — check for
+- Use the exact seeded credentials: `<admin-email>` / `<admin-password>`
+  (admin) or `<faculty-email>` / `<faculty-password>` (faculty) — check for
   typos, extra spaces and caps lock.
 - If login worked locally but not live, the seed data probably only
   exists in your **local** D1. Apply migrations/seeds to production:
@@ -282,3 +282,6 @@ Cloudflare's pricing page before submission, as limits can change):
   points at `https://smart-feedback.pages.dev/...`, not `localhost`.
 - Confirm the form is **open** (status and open/close dates) — a closed
   or not-yet-open form correctly refuses submissions.
+
+## Direct upload fix (v4)
+Dashboard direct-upload does NOT compile functions/. Use dist/_worker.js (advanced mode): npm run build && node scripts/build-worker.mjs, zip dist CONTENTS at root. _routes.json includes /api/* only.

@@ -26,8 +26,9 @@ async function request(path, options = {}, timeoutMs = 4500) {
 
 export const api = {
   health: () => request('/api/health', {}, 2500),
-  login: (email, password) =>
-    request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  login: (email, password, accessKey) =>
+    request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, accessKey }) }),
+  publicForms: () => request('/api/public/forms'),
   me: () => request('/api/auth/me', {}, 3000),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
   dashboard: () => request('/api/dashboard'),

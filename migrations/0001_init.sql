@@ -1,8 +1,8 @@
 -- Smart Feedback: initial schema + seed data (D1 / SQLite)
 -- Password hashing: PBKDF2-HMAC-SHA256, 100000 iterations, 256-bit key,
 -- salt + hash as lowercase hex (see functions/_lib/auth.js).
--- Demo logins: admin@college.edu / admin123 (admin)
---              faculty@college.edu / faculty123 (faculty)
+-- Demo logins: <admin-email> / <admin-password> (admin)
+--              <faculty-email> / <faculty-password> (faculty)
 
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,10 +77,10 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 -- Demo users (PBKDF2 hashes computed with the salts below)
 INSERT INTO users (id, name, email, password_hash, salt, role) VALUES
-  (1, 'Admin', 'admin@college.edu',
+  (1, 'Admin', '<admin-email>',
    '44138abc921d1c95bb573a09516cd4c82e8271fc3d9604b7c5f7f1bf26b6292d',
    'a1b2c3d4e5f60718293a4b5c6d7e8f90', 'admin'),
-  (2, 'Faculty Member', 'faculty@college.edu',
+  (2, 'Faculty Member', '<faculty-email>',
    '2782176df369205ffc51ca0977fc381a2d7b8844dcd5bda7a01910459a98ac1b',
    '0f1e2d3c4b5a69788796a5b4c3d2e1f0', 'faculty');
 

@@ -2,7 +2,7 @@
 // the visitor is not authenticated, so local previews and screenshots
 // always show a complete product. Real API data always wins.
 
-export const DEMO_USER = { name: 'Admin', email: 'admin@college.edu', role: 'IQAC cell' };
+export const DEMO_USER = { name: 'Admin', email: '<admin-email>', role: 'IQAC cell' };
 
 export const demoForms = [
   {

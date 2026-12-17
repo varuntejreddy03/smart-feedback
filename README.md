@@ -66,14 +66,20 @@ separate server, no Python, no Render.
 **Not used:** Render, Python/FastAPI, Vercel, Supabase, a separate Express
 server, MongoDB. One Cloudflare project = frontend + API + database.
 
+## Admin access
+
+Admin sign-in is not shown on the public site. It is reachable only
+through the owner's private link, and the API rejects login attempts
+without that link's key. Students use the public home / form links.
+
 ## Demo logins
 
 Seeded demo accounts (change/remove before any real use):
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | `admin@college.edu` | `admin123` |
-| Faculty | `faculty@college.edu` | `faculty123` |
+| Admin | `<admin-email>` | `<admin-password>` |
+| Faculty | `<faculty-email>` | `<faculty-password>` |
 
 Admin sees all forms, analytics, users and issue assignment. Faculty sees
 only their own subject/department feedback and can update issue status.
