@@ -1,0 +1,23 @@
+name: Unpack project
+on:
+  push:
+    paths:
+      - smart-feedback-project.zip
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project contents
+        run: |
+          unzip -o smart-feedback-project.zip
+          rm smart-feedback-project.zip
+          find .github/workflows -type f ! -name unpack.yml -print -exec cat {} \; 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- . ':!.github/workflows'
+          git commit -m "Upload smart-feedback project contents"
+          git push
