@@ -5,5 +5,5 @@ pages_build_output_dir = "dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "smart-feedback"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "4c1ec698-dc00-4b4e-b6e8-217c9180ec17"
 migrations_dir = "migrations"
